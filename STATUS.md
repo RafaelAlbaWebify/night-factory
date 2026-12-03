@@ -2,6 +2,12 @@
 
 **Reference date: 2026-12-03.** Initial source baseline assembled from the installed components and accepted Cycle 1.5 package. This is a source continuity reference, not a new product release or a full clean-install qualification.
 
+## Workflow Studio integration candidate (not accepted)
+
+The candidate branch implements a read-only V4 stage projection from the private runtime state, durable call claims and committed validation/review summaries. It verifies the recorded stage signature and hashes of the displayed summary files (not a fresh full artifact verification). It distinguishes a recorded start from a live process, and recorded queue acceptance from model completion. The existing GUI renderer now navigates real jobs and refreshes stage changes while preserving focus. No production runtime, queue, V8.6, agent or service changes. No new dependencies.
+
+Offline acceptance in the isolated creation environment: 28/28 Python checks PASS (12 focused reader + 7 existing LIVE + 9 existing Cycle); JavaScript syntax PASS. Chromium cannot complete even a trivial headless smoke check in that environment. Extended isolated Chromium E2E is prepared but not yet passed; actual installed runtime projection and deployment are pending. The accepted reference remains the initial Cycle 1.5 baseline on main until the full gate passes. Do not claim delivery, run models, or rerun the previous real job.
+
 ## Accepted operational scope and location
 
 | Component | Reference | Status |

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Chromium E2E: real Control Center UI + isolated fake queue CLI. NO AGENTS."""
 from pathlib import Path
-import contextlib, datetime as dt, html, http.server, json, os, re, shutil, signal, subprocess, sys, tempfile, threading
+import hashlib, contextlib, datetime as dt, html, http.server, json, os, re, shutil, signal, subprocess, sys, tempfile, threading
 from unittest.mock import patch
 
 HERE=Path(__file__).resolve().parent
@@ -43,6 +43,31 @@ try{
  checks.queued_status=!!job?.textContent.includes('En cola');
  checks.zero_attempts=!!job?.textContent.includes('0 intento');
  checks.no_execution_notice=document.getElementById('queueSubmitMessage')?.textContent.includes('temporizador');
+ job.click();
+ const flow=[...job.nextElementSibling.querySelectorAll('button')].find(x=>x.textContent.includes('Visualizar etapas'));
+ checks.real_flow_button=!!flow;if(!flow)throw Error('REAL_FLOW_BUTTON_MISSING');flow.click();await sleep(100);
+ const nodes=()=>[...document.querySelectorAll('#flowNodes .flow-node')];
+ const inspector=()=>document.getElementById('inspectorBody').textContent;
+ checks.real_nodes=nodes().map(x=>x.querySelector('.flow-node-title').textContent).join(',')==='Developer,Reviewer';
+ checks.real_context=document.getElementById('flowContext').textContent.includes('COLA REAL');
+ checks.real_not_simulated=document.getElementById('simulateFlow').disabled;
+ checks.queued_stages=nodes().length===2&&nodes().every(x=>x.classList.contains('node-pending'));
+ async function advance(refresh=true){
+  const r=await fetch('api/test/advance',{cache:'no-store'});if(!r.ok)throw Error('FIXTURE_ADVANCE_FAILED');
+  if(refresh){for(let i=0;i<100&&queueBusy;i++)await sleep(20);await refreshQueue();await sleep(100)}
+ }
+ await advance();checks.claim_observed=nodes()[0]?.textContent.includes('Inicio registrado');
+ nodes()[1].click();checks.reviewer_selected=nodes()[1].classList.contains('selected');
+ await advance(false);
+ // The aggregate remains running. Wait for the application's own 10s poll.
+ for(let i=0;i<130&&!nodes()[0]?.classList.contains('node-completed');i++)await sleep(100);
+ checks.stage_only_refresh=nodes()[0]?.classList.contains('node-completed')&&nodes()[1]?.textContent.includes('Inicio registrado');
+ checks.selection_preserved=nodes()[1]?.classList.contains('selected')&&inspector().includes('Reviewer');
+ await advance();checks.accepted_nodes=nodes().length===2&&nodes().every(x=>x.classList.contains('node-completed'));
+ checks.accepted_context=document.getElementById('flowWarning').textContent.includes('Aceptado')&&document.getElementById('flowWarning').textContent.includes('PASS');
+ checks.review_evidence=inspector().includes('PASS')&&inspector().includes('0 hallazgos')&&inspector().includes('23.28 s');
+ nodes()[0].click();checks.developer_evidence=inspector().includes('27.09 s')&&inspector().includes('generadas passed (3)')&&inspector().includes('aceptación passed (3)')&&inspector().includes('opencode/deepseek-v4.1-flash-free');
+ checks.no_raw_inputs=!document.getElementById('view-workflows').textContent.includes('PRIVATE_FIXTURE_INSTRUCTIONS');
 }catch(e){errors.push(String(e))}
 checks.no_js_errors=errors.length===0;
 const report={schema:'nf-gui-cycle-acceptance/1',checks,errors};
@@ -62,36 +87,71 @@ def main():
   (assets/'index.html').write_text(content.replace('</body>','<script src="acceptance.js" defer></script></body>'))
   (assets/'acceptance.js').write_text(JS)
   state=tmp/'state';state.mkdir(mode=0o700);(state/'jobs').mkdir(mode=0o700)
-  orig_root=server.ROOT;orig_assets=server.ASSETS.copy();orig_qroot=queue_read.ROOT
+  runtime=tmp/'runtime';runtime.mkdir(mode=0o700)
+  orig_root=server.ROOT;orig_assets=server.ASSETS.copy();orig_qroot=queue_read.ROOT;orig_runtime=queue_read.RUNTIME
   before=len(list(state.glob('**/*.json')))
+  task='nf-gui-e2e-synthetic';model='opencode/deepseek-v4.1-flash-free';phase=0;signature='a'*64
+  spec={'version':4,'stages':[{'id':'dev','role':'developer','instructions':'PRIVATE_FIXTURE_INSTRUCTIONS'},{'id':'review','role':'reviewer'}]}
+  def write(root,name,obj):
+   path=root/name;path.parent.mkdir(parents=True,exist_ok=True)
+   staged=path.with_suffix(path.suffix+'.new');staged.write_text(json.dumps(obj));staged.chmod(0o600);os.replace(staged,path)
+   return path
+  def write_stage(sid,name,obj):
+   prefix=f'factory-results/{task}/{sid}/';p=write(runtime,prefix+name,obj)
+   i=0 if sid=='dev' else 1;sig=hashlib.sha256((signature+':'+str(i)+':'+json.dumps(spec['stages'][i],sort_keys=True)).encode()).hexdigest()
+   write(runtime,prefix+'.commit.json',{'signature':sig,'hashes':{name:hashlib.sha256(p.read_bytes()).hexdigest()}})
+  def advance_fixture():
+   nonlocal phase
+   phase+=1
+   if phase>3:raise AssertionError('UNEXPECTED_TEST_TRANSITION')
+   path=state/'jobs'/(task+'.json');job=json.loads(path.read_text());job.update(status='running',attempts_started=1)
+   stages={}
+   for sid in (['dev'] if phase==1 else ['dev','review']):
+    write(runtime,f'.call-{task}-{sid}.json',{'task':task,'stage':sid,'model':model})
+   if phase>=2:
+    stages['dev']={'status':'completed','model':model,'attempts':[{'model':model,'status':'success','seconds':27.09}]}
+    write_stage('dev','validation.json',{'status':'passed','generated':{'status':'passed','test_count':3},'acceptance':{'status':'passed','test_count':3}})
+   if phase==3:
+    stages['review']={'status':'completed','model':model,'attempts':[{'model':model,'status':'success','seconds':23.28}]}
+    write_stage('review','verdict.json',{'verdict':'pass','findings':[]})
+    job.update(status='accepted',verify_returncode=0,runtime_returncode=0,finished_utc='2030-10-10T12:01:00+00:00')
+   write(runtime,'factory-state.json',{'version':2,'tasks':{task:{'stages':stages,'signature':signature}}})
+   write(state,f'jobs/{task}.json',job)
   def fake_publish(payload):
    assert payload['confirmation']==queue_publish.MARKER
    assert payload['candidate']=='bundle/task'
    assert payload['task']=='nf-gui-e2e-synthetic'
    assert payload['not_before'].endswith('+00:00') or payload['not_before'].endswith('Z')
    job={'schema':'nf-queue/1','task':payload['task'],'not_before':payload['not_before'],
-        'authorized':True,'status':'queued','attempts_started':0}
+        'authorized':True,'status':'queued','attempts_started':0,'runtime':'workflow-v1'}
    path=state/'jobs'/(payload['task']+'.json');assert not path.exists()
-   path.write_text(json.dumps(job));path.chmod(0o600)
+   write(runtime,f'inbox/{task}/workflow.json',spec)
+   write(state,f'jobs/{task}.json',job)
    return {'ok':True,'task':payload['task'],'status':'queued','not_before':payload['not_before']}
-  server.ROOT=assets;server.ASSETS['/acceptance.js']='acceptance.js';queue_read.ROOT=state
+  server.ROOT=assets;server.ASSETS['/acceptance.js']='acceptance.js';queue_read.ROOT=state;queue_read.RUNTIME=runtime
+  class FixtureHandler(server.Handler):
+   # This transition endpoint exists exclusively in the isolated test server.
+   def do_GET(self):
+    if self.path=='/'+server.TOKEN+'/api/test/advance' and self.headers.get('Host')==f'127.0.0.1:{self.server.server_port}':
+     advance_fixture();return self.respond(200,b'{"ok":true}','application/json')
+    return super().do_GET()
   try:
-   with patch.object(server,'candidates',return_value=[{'id':'bundle/task','label':'bundle/task'}]),patch.object(server,'submit_job',side_effect=fake_publish):
-    httpd=http.server.ThreadingHTTPServer(('127.0.0.1',0),server.Handler)
+   with patch.object(server,'candidates',return_value=[{'id':'bundle/task','label':'bundle/task'}]),patch.object(server,'submit_job',side_effect=fake_publish),patch.object(server,'read_projection',side_effect=RuntimeError('STATE_UNAVAILABLE')):
+    httpd=http.server.ThreadingHTTPServer(('127.0.0.1',0),FixtureHandler)
     thread=threading.Thread(target=httpd.serve_forever,daemon=True);thread.start()
     try:
      url=f'http://127.0.0.1:{httpd.server_port}/{server.TOKEN}/'
-     args=[chromium,'--headless=new','--disable-gpu','--disable-dev-shm-usage','--no-first-run','--no-default-browser-check',f'--user-data-dir={tmp/"profile"}','--window-size=1440,900','--virtual-time-budget=14000',f'--screenshot={tmp/"gui.png"}','--dump-dom',url]
+     args=[chromium,'--headless=new','--disable-gpu','--disable-dev-shm-usage','--no-first-run','--no-default-browser-check',f'--user-data-dir={tmp/"profile"}','--window-size=1440,900','--virtual-time-budget=35000',f'--screenshot={tmp/"gui.png"}','--dump-dom',url]
      if os.geteuid()==0:args.insert(1,'--no-sandbox')
      child=subprocess.Popen(args,stdout=subprocess.PIPE,stderr=subprocess.PIPE,text=True,start_new_session=True)
-     try:stdout,stderr=child.communicate(timeout=28)
+     try:stdout,stderr=child.communicate(timeout=60)
      except subprocess.TimeoutExpired:
       with contextlib.suppress(OSError):os.killpg(child.pid,signal.SIGKILL)
       child.communicate(timeout=3);raise RuntimeError('CHROMIUM_TIMEOUT')
      if child.returncode:raise RuntimeError('CHROMIUM_EXIT_'+str(child.returncode))
     finally:httpd.shutdown();httpd.server_close();thread.join()
   finally:
-   server.ROOT=orig_root;server.ASSETS.clear();server.ASSETS.update(orig_assets);queue_read.ROOT=orig_qroot
+   server.ROOT=orig_root;server.ASSETS.clear();server.ASSETS.update(orig_assets);queue_read.ROOT=orig_qroot;queue_read.RUNTIME=orig_runtime
   match=re.search(r'<pre id="nf-cycle-e2e">(.*?)</pre>',stdout,re.S)
   if not match:raise RuntimeError('CHROMIUM_E2E_RESULT_MISSING')
   report=json.loads(html.unescape(match.group(1)))

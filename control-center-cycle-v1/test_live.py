@@ -6,7 +6,9 @@ import queue_read, server
 class Tests(unittest.TestCase):
  def setUp(self):
   self.tmp=tempfile.TemporaryDirectory();self.addCleanup(self.tmp.cleanup)
-  root=Path(self.tmp.name)/'state';root.mkdir(mode=0o700);(root/'jobs').mkdir(mode=0o700);queue_read.ROOT=root;self.root=root
+  root=Path(self.tmp.name)/'state';root.mkdir(mode=0o700);(root/'jobs').mkdir(mode=0o700);self.root=root
+  self.addCleanup(setattr,queue_read,'ROOT',queue_read.ROOT);self.addCleanup(setattr,queue_read,'RUNTIME',queue_read.RUNTIME)
+  queue_read.ROOT=root;queue_read.RUNTIME=Path(self.tmp.name)/'runtime';queue_read.RUNTIME.mkdir(mode=0o700)
   f=root/'jobs/task-1.json';f.write_text(json.dumps({'schema':'nf-queue/1','task':'task-1','status':'accepted','attempts_started':1,'finished_utc':'2026-12-03T11:00:00Z'}));f.chmod(0o600)
   report=root/'task-1-RESULTADO.md';report.write_text('# Aceptado');report.chmod(0o600)
  def test_reads_real_queue_schema(self):

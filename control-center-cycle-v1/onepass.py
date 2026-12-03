@@ -8,7 +8,7 @@ TARGET=Path.home()/'.local/share/night-factory/control-center-cycle-v1'
 SHORTCUT=Path.home()/'.local/share/applications/night-factory-cycle.desktop'
 
 def check():
-    for cmd in ([sys.executable,'-B',str(HERE/'test_cycle.py')],[sys.executable,'-B',str(HERE/'test_live.py')]):
+    for cmd in ([sys.executable,'-B',str(HERE/'test_cycle.py')],[sys.executable,'-B',str(HERE/'test_live.py')],[sys.executable,'-B',str(HERE/'test_workflow_projection.py')]):
         result=subprocess.run(cmd,cwd=APP if 'test_live' in cmd[-1] else HERE,check=False)
         if result.returncode:raise RuntimeError('OFFLINE_TEST_FAILURE')
     if shutil.which('node'):

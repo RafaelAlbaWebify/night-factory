@@ -1,10 +1,14 @@
 """Read-only, bounded presentation of the existing NF queue. No agent invocations."""
 from pathlib import Path
-import json, re, stat
+import json, re, stat, os, hashlib
+from contextlib import ExitStack
 
 ROOT=Path.home()/'.local/share/night-factory/autonomous-queue-v1/state'
 TASK=re.compile(r'^[A-Za-z0-9][A-Za-z0-9_.-]{0,80}$')
 ALLOWED={'queued','running','accepted','needs_review'}
+RUNTIME=Path.home()/'.local/share/night-factory/workflow-v1/data'
+STAGE_ID=re.compile(r'^[a-z0-9][a-z0-9_-]{1,48}$')
+MODEL=re.compile(r'^opencode/[a-zA-Z0-9_.-]{1,100}-free$')
 
 class QueueUnavailable(Exception): pass
 
@@ -22,21 +26,125 @@ def _root():
     if jobs.is_symlink() or not jobs.is_dir() or jobs.stat().st_mode & 0o077:raise QueueUnavailable('QUEUE_UNSAFE_JOBS')
     return jobs
 
+def _runtime_json(parts, limit=262144, expected_hash=None):
+    """Private runtime root; archived engine may create 0644 files below it.
+    Open each component relative to a pinned directory FD, never follow links.
+    """
+    with ExitStack() as stack:
+        def opened(path, flags, parent=None):
+            fd=os.open(path, flags|os.O_NOFOLLOW|os.O_CLOEXEC, dir_fd=parent)
+            stack.callback(os.close,fd)
+            return fd
+        root=RUNTIME.absolute()
+        fd=opened(root.anchor,os.O_RDONLY|os.O_DIRECTORY)
+        for name in root.parts[1:]:
+            fd=opened(name,os.O_RDONLY|os.O_DIRECTORY,fd)
+        info=os.fstat(fd)
+        if info.st_uid!=os.getuid() or info.st_mode & 0o077: raise QueueUnavailable('UNSAFE_RUNTIME_ROOT')
+        for name in parts[:-1]:
+            fd=opened(name,os.O_RDONLY|os.O_DIRECTORY,fd)
+            info=os.fstat(fd)
+            if info.st_uid!=os.getuid() or info.st_mode & 0o022: raise QueueUnavailable('UNSAFE_RUNTIME_DIR')
+        f=opened(parts[-1],os.O_RDONLY|os.O_NONBLOCK,fd)
+        before=os.fstat(f)
+        if not stat.S_ISREG(before.st_mode) or before.st_uid!=os.getuid() or before.st_mode & 0o022 or before.st_size>limit:
+            raise QueueUnavailable('UNSAFE_RUNTIME_FILE')
+        with os.fdopen(os.dup(f),'rb') as stream: data=stream.read(limit+1)
+        after=os.fstat(f)
+        if len(data)>limit or (before.st_size,before.st_mtime_ns)!=(after.st_size,after.st_mtime_ns): raise QueueUnavailable('RUNTIME_CHANGED')
+        if expected_hash is not None and (not isinstance(expected_hash,str) or hashlib.sha256(data).hexdigest()!=expected_hash):
+            raise QueueUnavailable('RUNTIME_HASH_MISMATCH')
+        value=json.loads(data)
+        if not isinstance(value,dict): raise QueueUnavailable('INVALID_RUNTIME_JSON')
+        return value
+
+
+def _optional(parts,limit=262144,expected_hash=None):
+    try: return _runtime_json(parts,limit,expected_hash)
+    except (OSError,ValueError,TypeError,RecursionError,QueueUnavailable): return None
+
+
+def _count(value):
+    return value if type(value) is int and 0<=value<=1000000 else None
+
+
+def _model(value):
+    return value if isinstance(value,str) and MODEL.fullmatch(value) else None
+
+
+def _seconds(value):
+    return value if type(value) in (int,float) and 0<=value<=86400 else None
+
+
+def _dict(value): return value if isinstance(value,dict) else {}
+
+
+def _project(task, job, snapshot):
+    if not STAGE_ID.fullmatch(task) or job.get('runtime','workflow-v1')!='workflow-v1': return []
+    spec=_optional(('inbox',task,'workflow.json'))
+    if not spec or spec.get('version')!=4: return []
+    stages=spec.get('stages')
+    if not isinstance(stages,list) or len(stages)!=2 or not all(isinstance(s,dict) for s in stages): return []
+    ids=[s.get('id') for s in stages]
+    if not all(isinstance(s,str) and STAGE_ID.fullmatch(s) for s in ids) or len(set(ids))!=2 or [s.get('role') for s in stages]!=['developer','reviewer']: return []
+    entry=_dict(_dict(snapshot.get('tasks')).get(task)) if snapshot.get('version')==2 else {}
+    recorded=_dict(entry.get('stages'))
+    signature=entry.get('signature')
+    signature=signature if isinstance(signature,str) and re.fullmatch(r'[0-9a-f]{64}',signature) else None
+    result=[]
+    for i,stage in enumerate(stages):
+        sid=ids[i]; st=_dict(recorded.get(sid)); status=st.get('status')
+        if not isinstance(status,str) or status not in {'completed','running','pending','blocked_review','failed','paused_quota','paused_error','retry_pending','interrupted'}: status='unknown'
+        if job['status']=='queued' and not st: status='pending'
+        claim=_optional(('.call-'+task+'-'+sid+'.json',),8192)
+        claimed=bool(claim and claim.get('task')==task and claim.get('stage')==sid and _model(claim.get('model')))
+        attempts=st.get('attempts'); attempts=attempts if isinstance(attempts,list) else []
+        last=_dict(attempts[-1]) if attempts else {}
+        model=_model(st.get('model')) or _model(last.get('model'))
+        if claimed and not model: model=_model(claim.get('model'))
+        if claimed and status=='unknown' and job['status']=='running': status='started'
+        if claimed and job['status']=='queued': status='unknown'
+        item={'id':sid,'role':stage['role'],'status':status,'attempt_count':len(attempts) if attempts else (1 if claimed else (0 if status=='pending' else None)), 'model':model,'seconds':_seconds(last.get('seconds')), 'claim_started':claimed,'validation':None,'review':None}
+        # The durable claim records a start, not a live process heartbeat.
+        prefix=('factory-results',task,sid)
+        commit=_optional(prefix+('.commit.json',))
+        expected=hashlib.sha256((signature+':'+str(i)+':'+json.dumps(stage,sort_keys=True)).encode()).hexdigest() if signature else None
+        hashes=_dict(commit.get('hashes')) if commit and expected and commit.get('signature')==expected else {}
+        if status=='completed' and not hashes: item['status']='unknown'
+        if status=='completed' and hashes:
+            if i==0 and isinstance(hashes.get('validation.json'),str):
+                val=_optional(prefix+('validation.json',),expected_hash=hashes['validation.json']) or {}
+                generated=_dict(val.get('generated')); acceptance=_dict(val.get('acceptance'))
+                if val.get('status') in ('passed','failed') and generated.get('status') in ('passed','failed') and acceptance.get('status') in ('passed','failed'):
+                    item['validation']={'status':val['status'],'generated_status':generated['status'],'acceptance_status':acceptance['status'],'generated_count':_count(generated.get('test_count')),'acceptance_count':_count(acceptance.get('test_count'))}
+            if i==1 and isinstance(hashes.get('verdict.json'),str):
+                verdict=_optional(prefix+('verdict.json',),expected_hash=hashes['verdict.json']) or {}
+                if verdict.get('verdict') in ('pass','fail') and isinstance(verdict.get('findings'),list): item['review']={'verdict':verdict['verdict'],'finding_count':len(verdict['findings'])}
+        if status=='completed':
+            if i==0 and (not item['validation'] or any(item['validation'][k]!='passed' for k in ('status','generated_status','acceptance_status')) or any(item['validation'][k] is None for k in ('generated_count','acceptance_count'))): item['status']='unknown'
+            if i==1 and (not item['review'] or item['review']['verdict']!='pass' or item['review']['finding_count']!=0): item['status']='unknown'
+        if status=='blocked_review' and st.get('review_verdict') in ('pass','fail') and isinstance(st.get('review_findings'),list): item['review']={'verdict':st['review_verdict'],'finding_count':len(st['review_findings'])}
+        result.append(item)
+    return result
+
 def read_jobs():
     jobs=_root();result=[]
+    snapshot=_optional(('factory-state.json',),2*1024*1024) or {}
     for path in sorted(jobs.glob('*.json'))[:500]:
         if not TASK.fullmatch(path.stem):continue
         try:
             raw=json.loads(_regular_private(path,8192))
-            if raw.get('schema')!='nf-queue/1' or raw.get('task')!=path.stem or raw.get('status') not in ALLOWED:continue
+            if not isinstance(raw,dict) or raw.get('schema')!='nf-queue/1' or raw.get('task')!=path.stem or raw.get('status') not in ALLOWED:continue
             attempts=raw.get('attempts_started')
             if not isinstance(attempts,int) or isinstance(attempts,bool) or attempts<0:continue
             result.append({'id':path.stem,'state':raw['status'],'attempts':attempts,
                'not_before':str(raw.get('not_before',''))[:48],
                'started':str(raw.get('started_utc',''))[:48],
                'finished':str(raw.get('finished_utc',''))[:48],
+               'stages':_project(path.stem,raw,snapshot),
+               'verified':raw['status']=='accepted' and raw.get('authorized') is True and attempts>0 and all(type(raw.get(k)) is int and raw[k]==0 for k in ('runtime_returncode','verify_returncode')),
                'has_report':(ROOT/(path.stem+'-RESULTADO.md')).is_file() and not (ROOT/(path.stem+'-RESULTADO.md')).is_symlink()})
-        except (OSError,ValueError,TypeError,UnicodeDecodeError,QueueUnavailable):continue
+        except (OSError,ValueError,TypeError,RecursionError,QueueUnavailable):continue
     return {'ok':True,'jobs':result,'source':'autonomous-queue-v1'}
 
 def read_report(task):
@@ -46,5 +154,5 @@ def read_report(task):
     # only reports whose job exists and is schema-valid; do not follow links
     job=ROOT/'jobs'/(task+'.json')
     raw=json.loads(_regular_private(job,8192))
-    if raw.get('schema')!='nf-queue/1' or raw.get('task')!=task:raise QueueUnavailable('INVALID_JOB')
+    if not isinstance(raw,dict) or raw.get('schema')!='nf-queue/1' or raw.get('task')!=task:raise QueueUnavailable('INVALID_JOB')
     return {'ok':True,'id':task,'report':_regular_private(path,16384)}

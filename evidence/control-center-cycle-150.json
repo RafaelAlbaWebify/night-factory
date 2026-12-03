@@ -1,0 +1,19 @@
+{
+  "schema": "nf-gui-cycle-acceptance/1",
+  "checks": {
+    "navigation": true,
+    "program_button": true,
+    "candidate_visible": true,
+    "confirm_button": true,
+    "confirmed_submission": true,
+    "job_visible": true,
+    "queued_status": true,
+    "zero_attempts": true,
+    "no_execution_notice": true,
+    "no_js_errors": true,
+    "fake_job_persisted": true,
+    "no_models_executed": true
+  },
+  "errors": [],
+  "status": "PASS"
+}

@@ -1,0 +1,60 @@
+{
+  "schema": "nf-public-evidence-summary/1",
+  "reference_date": "2026-12-03",
+  "provenance": "Summary of user-provided local queue, runtime state, acceptance, validation and review reports. Not a new execution or independent recomputation of commit hashes.",
+  "case": "minimal greeting-function infrastructure qualification",
+  "task_id": "not published",
+  "queue": {
+    "status": "accepted",
+    "authorized": true,
+    "attempts_started": 1,
+    "runtime_returncode": 0,
+    "verify_returncode": 0,
+    "elapsed_seconds": 52.14
+  },
+  "stages": [
+    {
+      "id": "01-developer",
+      "role": "developer",
+      "status": "completed",
+      "model": "opencode/deepseek-v4.1-flash-free",
+      "attempts": 1,
+      "seconds": 27.09,
+      "exit_code": 0,
+      "tool_calls": 4,
+      "tool_errors": 0,
+      "error_events": 0
+    },
+    {
+      "id": "02-review",
+      "role": "reviewer",
+      "status": "completed",
+      "model": "opencode/deepseek-v4.1-flash-free",
+      "attempts": 1,
+      "seconds": 23.28,
+      "exit_code": 0,
+      "tool_calls": 7,
+      "tool_errors": 0,
+      "error_events": 0
+    }
+  ],
+  "validation": {
+    "status": "passed",
+    "generated": {
+      "status": "passed",
+      "test_count": 3
+    },
+    "acceptance": {
+      "status": "passed",
+      "test_count": 3
+    },
+    "sandbox": "bubblewrap-unshare-all",
+    "verified_by": "deterministic unittest subprocess"
+  },
+  "review": {
+    "verdict": "pass",
+    "finding_count": 0
+  },
+  "runtime_acceptance": "PASS",
+  "scope_limit": "Not a functional application-specific audit. Raw task inputs, outputs, timestamps, identifiers and hashes excluded."
+}

@@ -1,0 +1,24 @@
+# Local execution state and private files must never be published
+**/data/
+**/state/
+**/inbox/
+**/factory-results/
+**/logs/
+**/credentials/
+**/secrets/
+**/keyring/
+**/auth.json
+**/credentials.json
+**/tokens.json
+**/.env
+**/.env.*
+*.pem
+*.key
+*.log
+*.pyc
+__pycache__/
+.venv/
+node_modules/
+.DS_Store
+*.zip
+*.tar.gz

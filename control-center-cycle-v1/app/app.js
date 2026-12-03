@@ -333,7 +333,7 @@ async function refreshQueue(){
    const previous=source==='queue'?focusedJob:null;const sid=previous?.stages[selected]?.id;
    jobs=next;source='queue';snapshotTime='';
    if(previous){focusedJob=next.find(j=>j.id===previous.id)||{id:previous.id,status:'unknown',stages:[],verified:false};selected=Math.max(0,focusedJob.stages.findIndex(s=>s.id===sid));}
-   update(Boolean(previous)||Boolean(fixtureFlow));requestAnimationFrame(layoutNodes);
+   update(Boolean(previous)||Boolean(fixtureFlow));layoutNodes();
    if(activeView==='view-jobs'&&expandedId)expandJob(expandedId);
   }
   if(source==='queue'){if(focusedJob)syncFlowContext();$('#modeDescription').textContent='Trabajos reales de la cola local, actualizados automáticamente. Solo lectura; los agentes se ejecutan mediante systemd.';}

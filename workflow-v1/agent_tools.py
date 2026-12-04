@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """ONE real OpenCode model invocation; isolated ephemeral /work, no live Night Factory changes."""
 from __future__ import annotations
-import hashlib, json, os, re, signal, stat, subprocess, sys, tempfile, time
+import hashlib, json, os, re, signal, stat, subprocess, sys, tempfile, time, resource
+from watchdog import ProgressWatch
 from datetime import datetime, timezone
 from pathlib import Path
 import archived_v86 as v
@@ -78,6 +79,53 @@ def test_hello(data):
         result=eval(compiled,{'__builtins__':{}},{'name':'Night Factory'})
     except Exception:return False,'EXPRESSION_NOT_ACCEPTED'
     return (result==TEST_EXPECTED, 'PASS' if result==TEST_EXPECTED else 'WRONG_RESULT')
+
+def supervised_run(cmd, *, idle_seconds=900, hard_seconds=14400, warn_seconds=120, poll_seconds=0.25):
+    """Observe bounded JSON events without exposing contents or weakening isolation.
+    A silent interval is uncertainty, not proof of deadlock.
+    """
+    watch=ProgressWatch(time.monotonic(),idle_seconds,hard_seconds,warn_seconds)
+    def restrictions():
+        os.umask(0o077)
+        resource.setrlimit(resource.RLIMIT_CORE,(0,0))
+        resource.setrlimit(resource.RLIMIT_FSIZE,(8*1024*1024,8*1024*1024))
+        resource.setrlimit(resource.RLIMIT_NOFILE,(256,256))
+        resource.setrlimit(resource.RLIMIT_CPU,(hard_seconds+10,hard_seconds+12))
+    with tempfile.TemporaryDirectory(prefix='nf-watch-') as td:
+        path=Path(td)/'events'
+        with path.open('wb') as out, path.open('rb') as reader:
+            p=subprocess.Popen(cmd,stdout=out,stderr=subprocess.STDOUT,start_new_session=True,
+                preexec_fn=restrictions,env={'PATH':'/usr/bin:/bin'})
+            stop=None
+            remainder=b''
+            try:
+                while True:
+                    data=reader.read(65536)
+                    now=time.monotonic()
+                    if data:
+                        parts=(remainder+data).split(b'\n')
+                        remainder=parts.pop()
+                        for line in parts:watch.observe(line,now)
+                        if len(remainder)>1024*1024:
+                            stop='OUTPUT_LIMIT';break
+                    if p.poll() is not None:
+                        if data:continue
+                        if remainder:watch.observe(remainder,now)
+                        break
+                    stop=watch.stop_reason(now)
+                    if stop:break
+                    if not data:time.sleep(poll_seconds)
+            finally:
+                if p.poll() is None:
+                    try:os.killpg(p.pid,signal.SIGKILL)
+                    except ProcessLookupError:pass
+                p.wait()
+            size=path.stat().st_size
+            with path.open('rb') as full:
+                raw=full.read(8*1024*1024).decode('utf-8','replace')
+            return (124 if stop else p.returncode,
+                    round(time.monotonic()-watch.started,2),raw,size,
+                    watch.summary(time.monotonic(),stop))
 
 def summarize_events(raw):
     info={'json_events':0,'tool_calls':0,'tool_errors':0,'error_events':0,'tool_error_samples':[], 'output_bytes':len(raw.encode('utf-8','replace'))}

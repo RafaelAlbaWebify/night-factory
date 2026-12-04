@@ -13,7 +13,7 @@ SOURCE_SHA = '39fd119c78e87410a6e58542e1b8890916038f5bdf95158a0c354a01b75bc68b'
 MODEL = 'opencode/deepseek-v4.1-flash-free'
 DEFAULT_ROOT = Path.home()/'.local/share/night-factory/workflow-v1/data'
 PACKAGE = Path(__file__).resolve().parent
-MAX_MODEL_SECONDS = 105
+MAX_MODEL_SECONDS = 14400
 
 class Refuse(Exception): pass
 
@@ -113,8 +113,16 @@ def check_state(root,task):
     if all(s=='completed' for s in statuses.values()):
         review=root/'factory-results'/task/spec['stages'][1]['id']
         verdict=json.loads((review/'verdict.json').read_text(encoding='utf-8'))
-        if verdict!={'verdict':'pass','findings':[]}:raise Refuse('REVIEW_NOT_ACCEPTED')
+        if not accepted_verdict(verdict,task):raise Refuse('REVIEW_NOT_ACCEPTED')
     return statuses
+
+def accepted_verdict(verdict,task):
+    # Accept only the original two fields or the matching task metadata observed
+    # in the real committed review. Never accept findings or mismatched task IDs.
+    return (v.valid_review_verdict(verdict) and verdict['verdict']=='pass'
+            and verdict['findings']==[]
+            and (set(verdict)=={'verdict','findings'}
+                 or (set(verdict)=={'task','verdict','findings'} and verdict['task']==task)))
 
 class RestrictedAgent:
     def __init__(self,root,task,binary,report):
@@ -136,18 +144,19 @@ class RestrictedAgent:
         self.report['calls'].append(row)
         limited=prompt
         if sid==self.review_id:
-            limited+='\nREVIEW RULE: Read only available inputs and prior outputs. No shell, subagents or external exploration. Write review.md and verdict.json only. Blocking defects require verdict fail and typed findings. If acceptable, verdict pass and findings must be an EMPTY list; optional suggestions go in review.md. Do not modify input files. STOP once both files are written.'
+            limited+='\nREVIEW RULE: Read only available inputs and prior outputs. No shell, subagents or external exploration. Write review.md and verdict.json only. The verdict.json object must contain exactly the keys verdict and findings, no metadata. Blocking defects require verdict fail and typed findings. If acceptable, verdict pass and findings must be an EMPTY list; optional suggestions go in review.md. Do not modify input files. STOP once both files are written.'
         start=time.monotonic()
         try:
             with v.egress_gateway() as gateway:
                 cmd=v.agent_command(self.binary,work,MODEL,limited,gateway_dir=gateway)
                 idx=cmd.index('run');cmd[idx+1:idx+1]=['--format','json']
-                rc,seconds,raw,size=tools.run(cmd,MAX_MODEL_SECONDS)
+                rc,seconds,raw,size,watch=tools.supervised_run(cmd,hard_seconds=MAX_MODEL_SECONDS)
+            row['watchdog']=watch
             ev=tools.summarize_events(raw)
             row.update({'exit_code':rc,'seconds':seconds,'tool_calls':ev['tool_calls'],
                         'tool_errors':ev['tool_errors'],'error_events':ev['error_events'],'output_bytes':size})
             if rc or not ev['tool_calls'] or ev['tool_errors'] or ev['error_events']:
-                row['result']='FAIL';return 'other',seconds,'MODEL_TIMEOUT' if rc==124 else 'MODEL_PROCESS_OR_TOOL_FAILURE'
+                row['result']='FAIL';return 'other',seconds,(watch['stop_reason'] or 'MODEL_TIMEOUT') if rc==124 else 'MODEL_PROCESS_OR_TOOL_FAILURE'
             row['result']='PENDING_INDEPENDENT_GATE'
             return 'success',seconds,'MODEL_OUTPUT_PENDING_INDEPENDENT_GATE'
         except Exception:
@@ -176,7 +185,7 @@ def run(root,task,authorize):
     report['engine_exit_code']=rc
     try:report['stages']=check_state(root,task)
     except (Refuse,RuntimeError,ValueError) as e:report['verify_error']=type(e).__name__
-    report['status']='PASS' if rc==0 and all(s=='completed' for s in report.get('stages',{}).values()) else 'FAIL'
+    report['status']='PASS' if rc==0 and 'verify_error' not in report and len(report.get('stages',{}))==2 and all(s=='completed' for s in report['stages'].values()) else 'FAIL'
     out=root/(f'{task}-acceptance.json')
     if out.is_symlink():raise Refuse('REPORT_SYMLINK')
     with out.open('w') as f:os.fchmod(f.fileno(),0o600);json.dump(report,f,indent=2);f.write('\n')

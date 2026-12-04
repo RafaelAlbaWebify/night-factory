@@ -70,7 +70,7 @@ def load(path):
     if obj.get('schema')!='nf-queue/1' or obj.get('task')!=path.stem: raise Stop('JOB_CORRUPT')
     return obj
 
-def command(parts,timeout=1800):
+def command(parts,timeout=32400):
     if not WORKFLOW.is_file() or WORKFLOW.is_symlink():raise Stop('WORKFLOW_RUNTIME_NOT_INSTALLED')
     return subprocess.run([str(WORKFLOW),*parts],capture_output=True,text=True,timeout=timeout,check=False)
 

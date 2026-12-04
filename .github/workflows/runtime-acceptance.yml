@@ -22,4 +22,5 @@ jobs:
           export HOME="$(mktemp -d)"
           python3 -B workflow-v1/test_watchdog.py
           python3 -B workflow-v1/test_reconcile.py
+          python3 -B autonomous-queue-v1/test_recovery.py
           python3 -B -c "import ast,pathlib; [ast.parse(p.read_text()) for p in pathlib.Path('autonomous-queue-v1').glob('*.py')]"

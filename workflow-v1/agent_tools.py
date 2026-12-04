@@ -85,6 +85,7 @@ def supervised_run(cmd, *, idle_seconds=900, hard_seconds=14400, warn_seconds=12
     A silent interval is uncertainty, not proof of deadlock.
     """
     watch=ProgressWatch(time.monotonic(),idle_seconds,hard_seconds,warn_seconds)
+    # Silence is observable uncertainty; the emergency ceiling remains enforced.
     def restrictions():
         os.umask(0o077)
         resource.setrlimit(resource.RLIMIT_CORE,(0,0))

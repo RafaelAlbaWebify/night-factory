@@ -108,6 +108,66 @@ def report(root,item,stdout_hint=''):
     if not accepted:text+='\nNo se reintentará automáticamente: requiere revisión manual.\n'
     atomic_text(root/(task+'-RESULTADO.md'),text)
 
+def recover_review(root, task, authorization):
+    """Explicitly requeue a single previously timed-out review; preserve evidence.
+    Only called with the service stopped and the runtime factory lock held.
+    """
+    if not authorization:raise Stop('RECOVERY_REQUIRES_EXPLICIT_AUTHORIZATION')
+    import hashlib
+    runtime_dir=Path(__file__).resolve().parent.parent/'workflow-v1'
+    sys.path.insert(0,str(runtime_dir))
+    import workflow_cli as rt
+    rt.snapshot_source()
+    data=rt.secure_root(rt.DEFAULT_ROOT)
+    lock=root/'worker.lock';secure_file(lock)
+    with lock.open('a+') as lk:
+        os.fchmod(lk.fileno(),0o600)
+        fcntl.flock(lk,fcntl.LOCK_EX|fcntl.LOCK_NB)
+        factory=data/'.factory.lock';secure_file(factory)
+        with factory.open('a+') as fl:
+            os.fchmod(fl.fileno(),0o600)
+            fcntl.flock(fl,fcntl.LOCK_EX|fcntl.LOCK_NB)
+            path=jobfile(root,task);job=load(path)
+            if job.get('status')!='needs_review' or job.get('authorized') is not True or job.get('runtime_returncode')!=2 or job.get('verify_returncode') is not None:
+                raise Stop('RECOVERY_NOT_ELIGIBLE')
+            spec=rt.check_contract(rt.task_path(data,task))
+            dev,rev=[s['id'] for s in spec['stages']]
+            if rt.check_state(data,task)!={dev:'completed',rev:'paused_error'}:
+                raise Stop('RECOVERY_REQUIRES_COMMITTED_DEVELOPER_AND_PAUSED_REVIEW')
+            state=json.loads((data/'factory-state.json').read_text())
+            stage=state['tasks'][task]['stages'][rev]
+            attempts=stage.get('attempts',[])
+            if len(attempts)!=1 or attempts[0].get('reason') not in ('MODEL_TIMEOUT','OBSERVABLE_IDLE_LIMIT','EMERGENCY_WALL_LIMIT'):
+                raise Stop('RECOVERY_REQUIRES_KNOWN_TIMEOUT')
+            claim=data/f'.call-{task}-{rev}.json'
+            report_path=data/(task+'-acceptance.json')
+            for p in (claim,report_path):
+                secure_file(p)
+                if not p.is_file():raise Stop('RECOVERY_EVIDENCE_MISSING')
+            prior=json.loads(claim.read_text())
+            report_data=json.loads(report_path.read_text())
+            calls=[c for c in report_data.get('calls',[]) if c.get('stage')==rev]
+            if prior.get('task')!=task or prior.get('stage')!=rev or prior.get('model')!=rt.MODEL or len(calls)!=1 or calls[0].get('exit_code')!=124:
+                raise Stop('RECOVERY_EVIDENCE_MISMATCH')
+            dest=data/'factory-results'/task
+            for suffix in ('','.pending','.blocked-review'):
+                p=dest/(rev+suffix)
+                if p.exists() or p.is_symlink():raise Stop('RECOVERY_OUTPUT_ALREADY_EXISTS')
+            history=data/('.recovery-'+task)
+            if history.exists() or history.is_symlink():raise Stop('RECOVERY_ALREADY_AUTHORIZED')
+            history.mkdir(mode=0o700)
+            for name,obj in [('queue.json',job),('stage.json',stage),('claim.json',prior),('report.json',report_data)]:
+                atomic_json(history/name,obj)
+            # Archive before removing claim. A crash before publishing leaves
+            # the job in needs_review and never launches a model automatically.
+            claim.unlink()
+            fd=os.open(data,os.O_RDONLY)
+            try:os.fsync(fd)
+            finally:os.close(fd)
+            job.update(status='queued',not_before=now().isoformat(),reason='EXPLICIT_REVIEW_RECOVERY')
+            atomic_json(path,job)
+            print('REVIEW_RECOVERY_QUEUED',task)
+
 def run_due(root,workflow_cmd=command):
     lock=root/'worker.lock';secure_file(lock)
     with lock.open('a+',encoding='utf-8') as lk:
@@ -147,13 +207,15 @@ def main(argv=None):
     p=sub.add_parser('submit');p.add_argument('--task',required=True);p.add_argument('--source',required=True,type=Path)
     p.add_argument('--not-before',required=True);p.add_argument('--authorize-real',action='store_true')
     sub.add_parser('status');sub.add_parser('run-due')
+    p=sub.add_parser('recover-review');p.add_argument('--task',required=True);p.add_argument('--authorize-real',action='store_true')
     args=ap.parse_args(argv)
     try:
         root=secure_dir(args.root)
         if args.op=='submit':submit(root,args.task,args.source,args.not_before,args.authorize_real)
         elif args.op=='status':status(root)
+        elif args.op=='recover-review':recover_review(root,args.task,args.authorize_real)
         else:return run_due(root)
         return 0
-    except (Stop,ValueError,OSError,json.JSONDecodeError) as exc:
+    except (Stop,ValueError,OSError,RuntimeError,json.JSONDecodeError) as exc:
         print('BLOCKED:',str(exc)[:180],file=sys.stderr);return 2
 if __name__=='__main__':raise SystemExit(main())

@@ -148,7 +148,9 @@ def main():
      except subprocess.TimeoutExpired:
       with contextlib.suppress(OSError):os.killpg(child.pid,signal.SIGKILL)
       child.communicate(timeout=3);raise RuntimeError('CHROMIUM_TIMEOUT')
-     if child.returncode:raise RuntimeError('CHROMIUM_EXIT_'+str(child.returncode))
+     if child.returncode:
+      print(stderr[-12000:],file=sys.stderr,flush=True)
+      raise RuntimeError('CHROMIUM_EXIT_'+str(child.returncode))
     finally:httpd.shutdown();httpd.server_close();thread.join()
   finally:
    server.ROOT=orig_root;server.ASSETS.clear();server.ASSETS.update(orig_assets);queue_read.ROOT=orig_qroot;queue_read.RUNTIME=orig_runtime

@@ -42,6 +42,12 @@ try{
  checks.job_visible=!!job;
  checks.queued_status=!!job?.textContent.includes('En cola');
  checks.zero_attempts=!!job?.textContent.includes('0 intento');
+ checks.queued_counter=document.getElementById('statQueued').textContent==='01';
+ checks.default_real_studio=document.getElementById('flowContext').textContent.includes('COLA REAL')&&document.getElementById('flowContext').textContent.includes('nf-gui-e2e-synthetic');
+ document.querySelector('[data-view="activity"]').click();
+ checks.recorded_timeline=document.getElementById('activityList').textContent.includes('Disponible desde (programación)');
+ document.querySelector('[data-view="jobs"]').click();
+ job=[...document.querySelectorAll('.list-job')].find(x=>x.querySelector('.job-name')?.textContent==='nf-gui-e2e-synthetic');
  checks.no_execution_notice=document.getElementById('queueSubmitMessage')?.textContent.includes('temporizador');
  job.click();
  const flow=[...job.nextElementSibling.querySelectorAll('button')].find(x=>x.textContent.includes('Visualizar etapas'));
@@ -56,7 +62,7 @@ try{
   const r=await fetch('api/test/advance',{cache:'no-store'});if(!r.ok)throw Error('FIXTURE_ADVANCE_FAILED');
   if(refresh){for(let i=0;i<100&&queueBusy;i++)await sleep(20);await refreshQueue();await sleep(100)}
  }
- await advance();checks.claim_observed=nodes()[0]?.textContent.includes('Inicio registrado');
+ await advance();checks.active_priority=document.querySelector('.main-panel .panel-heading h2').textContent==='nf-gui-e2e-synthetic';checks.claim_observed=nodes()[0]?.textContent.includes('Inicio registrado');
  nodes()[1].click();checks.reviewer_selected=nodes()[1].classList.contains('selected');
  await advance(false);
  // The aggregate remains running. Wait for the application's own 10s poll.

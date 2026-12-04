@@ -3,6 +3,7 @@ on:
   push:
     branches:
       - work/workflow-studio-real-stages
+      - work/gui-operational-state
       - main
     paths:
       - 'control-center-cycle-v1/**'

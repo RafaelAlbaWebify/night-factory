@@ -1,6 +1,7 @@
 """Read-only, bounded presentation of the existing NF queue. No agent invocations."""
 from pathlib import Path
 import json, re, stat, os, hashlib
+from datetime import datetime
 from contextlib import ExitStack
 
 ROOT=Path.home()/'.local/share/night-factory/autonomous-queue-v1/state'
@@ -62,6 +63,14 @@ def _runtime_json(parts, limit=262144, expected_hash=None):
 def _optional(parts,limit=262144,expected_hash=None):
     try: return _runtime_json(parts,limit,expected_hash)
     except (OSError,ValueError,TypeError,RecursionError,QueueUnavailable): return None
+
+
+def _date(value):
+    if not isinstance(value,str) or len(value)>48:return ''
+    try:
+        parsed=datetime.fromisoformat(value.replace('Z','+00:00'))
+        return parsed.isoformat() if parsed.tzinfo is not None else ''
+    except ValueError:return ''
 
 
 def _count(value):
@@ -138,9 +147,10 @@ def read_jobs():
             attempts=raw.get('attempts_started')
             if not isinstance(attempts,int) or isinstance(attempts,bool) or attempts<0:continue
             result.append({'id':path.stem,'state':raw['status'],'attempts':attempts,
-               'not_before':str(raw.get('not_before',''))[:48],
-               'started':str(raw.get('started_utc',''))[:48],
-               'finished':str(raw.get('finished_utc',''))[:48],
+               'not_before':_date(raw.get('not_before')),
+               'started':_date(raw.get('started_utc')),
+               'finished':_date(raw.get('finished_utc')),
+               'reconciled':_date(raw.get('reconciled_utc')),
                'stages':_project(path.stem,raw,snapshot),
                'verified':raw['status']=='accepted' and raw.get('authorized') is True and attempts>0 and all(type(raw.get(k)) is int and raw[k]==0 for k in ('runtime_returncode','verify_returncode')),
                'has_report':(ROOT/(path.stem+'-RESULTADO.md')).is_file() and not (ROOT/(path.stem+'-RESULTADO.md')).is_symlink()})

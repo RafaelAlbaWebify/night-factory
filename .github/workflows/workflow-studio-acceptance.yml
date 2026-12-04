@@ -1,0 +1,39 @@
+name: Workflow Studio acceptance
+on:
+  push:
+    branches:
+      - work/workflow-studio-real-stages
+      - main
+    paths:
+      - 'control-center-cycle-v1/**'
+      - '.github/workflows/workflow-studio-acceptance.yml'
+permissions:
+  contents: read
+concurrency:
+  group: workflow-studio-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  isolated-acceptance:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Check frozen engine and available tools
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 --version
+          node --version
+          google-chrome --version
+          for file in workflow-v1/archived_v86.py control-center-cycle-v1/app/archived_v86.py; do
+            echo "39fd119c78e87410a6e58542e1b8890916038f5bdf95158a0c354a01b75bc68b  $file" | sha256sum -c -
+          done
+      - name: Isolated offline and browser acceptance
+        shell: bash
+        run: |
+          set -euo pipefail
+          export HOME="$(mktemp -d)"
+          chmod 700 "$HOME"
+          python3 -B control-center-cycle-v1/onepass.py

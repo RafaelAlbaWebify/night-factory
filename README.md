@@ -23,10 +23,10 @@ Control Center Cycle 1.5 -> autonomous queue -> Workflow Runtime 1.0
         |                       |                   |
         |                       +------- independent verify / accepted or needs_review
         |                                           |
-        +---------------- read-only state / result --+   (real stage projection pending)
+        +---------------- read-only state / result --+   (accepted stage projection)
 ```
 
-The runtime invokes the pinned free OpenCode model through the archived V8.6 engine. Agent execution is isolated; successful model output alone is not acceptance. The queue is single-worker and does not retry uncertain executions. The GUI is a loopback-only server with a per-session token and Host/Origin checks. Prepared V4 candidates, not V9 drafts, are the executable input contract.
+The runtime invokes the pinned free OpenCode model through the archived V8.6 engine. Agent execution is isolated; successful model output alone is not acceptance. The queue is single-worker and does not automatically retry uncertain executions. The accepted runtime supervises observable model progress with bounded inactivity and emergency limits; an explicit operator recovery can resume a known timed-out Reviewer without repeating a committed Developer. See STATUS.md for observed acceptance and limitations. The GUI is a loopback-only server with a per-session token and Host/Origin checks. Prepared V4 candidates, not V9 drafts, are the executable input contract.
 
 ## Source and deployment mapping
 
@@ -37,7 +37,7 @@ The runtime invokes the pinned free OpenCode model through the archived V8.6 eng
 | `control-center-cycle-v1/app/` | `~/.local/share/night-factory/control-center-cycle-v1/` |
 | `control-center-cycle-v1/` | Cycle 1.5 original installer and acceptance harness |
 
-Operational state, job input/output, personal launchers, credentials, and machine-specific service settings are not part of this public repository. Existing CLI launchers are `~/.local/bin/night-factory-workflow` and `~/.local/bin/night-factory-queue`. The existing user systemd queue timer and service schedule execution. Their exact deployment definitions, plus the original runtime/queue installers and acceptance suites, are not captured in this initial source baseline. Do not claim a reproducible clean installation of the complete system yet.
+Operational state, job input/output, personal launchers, credentials, and machine-specific service settings are not part of this public repository. Existing CLI launchers are `~/.local/bin/night-factory-workflow` and `~/.local/bin/night-factory-queue`. The existing user systemd queue timer and service schedule execution. Their full deployment definitions (apart from the versioned timeout drop-in), plus the original runtime/queue installers and acceptance suites, are not captured in this initial source baseline. Do not claim a reproducible clean installation of the complete system yet.
 
 The two archived V8.6 files are byte-identical copies required by the existing component import layout. Do not deduplicate or edit them in this baseline. Expected SHA-256: `39fd119c78e87410a6e58542e1b8890916038f5bdf95158a0c354a01b75bc68b`.
 

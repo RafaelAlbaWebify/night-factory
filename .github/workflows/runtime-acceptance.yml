@@ -21,4 +21,5 @@ jobs:
           echo "39fd119c78e87410a6e58542e1b8890916038f5bdf95158a0c354a01b75bc68b  workflow-v1/archived_v86.py" | sha256sum -c -
           export HOME="$(mktemp -d)"
           python3 -B workflow-v1/test_watchdog.py
+          python3 -B workflow-v1/test_reconcile.py
           python3 -B -c "import ast,pathlib; [ast.parse(p.read_text()) for p in pathlib.Path('autonomous-queue-v1').glob('*.py')]"

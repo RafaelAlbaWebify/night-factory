@@ -116,9 +116,8 @@ def supervised_run(cmd, *, idle_seconds=900, hard_seconds=14400, warn_seconds=12
                     if stop:break
                     if not data:time.sleep(poll_seconds)
             finally:
-                if p.poll() is None:
-                    try:os.killpg(p.pid,signal.SIGKILL)
-                    except ProcessLookupError:pass
+                try:os.killpg(p.pid,signal.SIGKILL)
+                except ProcessLookupError:pass
                 p.wait()
             size=path.stat().st_size
             with path.open('rb') as full:

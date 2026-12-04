@@ -184,7 +184,7 @@ def run(root,task,authorize):
     rc=v.execute_queue(root=root,adapter=a,only_task=task)
     report['engine_exit_code']=rc
     try:report['stages']=check_state(root,task)
-    except (Refuse,RuntimeError,ValueError) as e:report['verify_error']=type(e).__name__
+    except (Refuse,RuntimeError,ValueError) as e:report['verify_error']=str(e)[:180] if isinstance(e,Refuse) else type(e).__name__
     report['status']='PASS' if rc==0 and 'verify_error' not in report and len(report.get('stages',{}))==2 and all(s=='completed' for s in report['stages'].values()) else 'FAIL'
     out=root/(f'{task}-acceptance.json')
     if out.is_symlink():raise Refuse('REPORT_SYMLINK')

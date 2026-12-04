@@ -75,7 +75,8 @@ const pre=document.createElement('pre');pre.id='nf-cycle-e2e';pre.textContent=JS
 })();'''
 
 def main():
- chromium=shutil.which('chromium') or shutil.which('chromium-browser') or shutil.which('google-chrome')
+ chromium=(shutil.which('google-chrome') if os.environ.get('GITHUB_ACTIONS')=='true' else (shutil.which('chromium') or shutil.which('chromium-browser') or shutil.which('google-chrome')))
+ print('BROWSER_EXECUTABLE:',chromium,flush=True)
  if not chromium:raise RuntimeError('CHROMIUM_MISSING')
  out=Path.home()/'Downloads'/('NIGHT_FACTORY_CYCLE_ACCEPTANCE_'+dt.datetime.now().strftime('%Y%m%d_%H%M%S'))
  out.mkdir(parents=True,mode=0o700,exist_ok=False)
@@ -149,7 +150,7 @@ def main():
       with contextlib.suppress(OSError):os.killpg(child.pid,signal.SIGKILL)
       child.communicate(timeout=3);raise RuntimeError('CHROMIUM_TIMEOUT')
      if child.returncode:
-      print(stderr[-12000:],file=sys.stderr,flush=True)
+      print(stderr[-12000:].replace(server.TOKEN,'[REDACTED]'),file=sys.stderr,flush=True)
       raise RuntimeError('CHROMIUM_EXIT_'+str(child.returncode))
     finally:httpd.shutdown();httpd.server_close();thread.join()
   finally:

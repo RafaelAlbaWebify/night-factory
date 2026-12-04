@@ -3,9 +3,12 @@ import argparse
 import fcntl
 import json
 import os
+import sys
 from pathlib import Path
 import workflow_cli as runtime
 import archived_v86 as v
+sys.path.insert(0,str(Path(__file__).resolve().parent.parent/'autonomous-queue-v1'))
+import nf_queue as q
 
 def reconcile(root,queue,task):
     runtime.snapshot_source()
@@ -34,9 +37,10 @@ def reconcile(root,queue,task):
                 raise runtime.Refuse('INCOMPLETE_STAGES')
             history=queue/(task+'-reconciliation-original.json')
             if history.exists() or history.is_symlink():raise runtime.Refuse('RECONCILIATION_ALREADY_RECORDED')
-            v.atomic_json(history,job)
+            q.atomic_json(history,job)
             job.update(status='accepted',verify_returncode=0,reconciled_utc=v.stamp(),reason='OFFLINE_REVERIFIED_COMMITTED_OUTPUTS')
-            v.atomic_json(path,job)
+            q.atomic_json(path,job)
+            q.report(queue,job)
             print('RECONCILED',task,'NO_MODEL_CALLS')
 
 if __name__=='__main__':

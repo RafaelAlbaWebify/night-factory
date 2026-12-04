@@ -17,6 +17,8 @@ class ReconcileTests(unittest.TestCase):
             with patch.object(reconcile.runtime,'check_state',return_value={'01-developer':'completed','02-review':'completed'}):
                 reconcile.reconcile(root,queue,'task-a')
             self.assertEqual(json.loads(path.read_text())['status'],'accepted')
+            self.assertEqual(path.stat().st_mode & 0o777,0o600)
+            self.assertIn('**Estado:** accepted',(queue/'task-a-RESULTADO.md').read_text())
             self.assertEqual(json.loads((queue/'task-a-reconciliation-original.json').read_text()),original)
 
     def test_incomplete(self):

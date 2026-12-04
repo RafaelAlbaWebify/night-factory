@@ -123,10 +123,17 @@ def recover_review(root, task, authorization):
     with lock.open('a+') as lk:
         os.fchmod(lk.fileno(),0o600)
         fcntl.flock(lk,fcntl.LOCK_EX|fcntl.LOCK_NB)
-        factory=data/'.factory.lock';secure_file(factory)
-        with factory.open('a+') as fl:
-            os.fchmod(fl.fileno(),0o600)
+        factory=data/'.factory.lock'
+        # V8.6 creates this lock with the caller's umask, inside a private root.
+        # Keep the original inode; refuse symlinks, nonregular files and foreign owners.
+        fd=os.open(factory,os.O_RDWR|os.O_CREAT|os.O_NOFOLLOW|os.O_NONBLOCK,0o600)
+        with os.fdopen(fd,'a+') as fl:
+            import stat
+            info=os.fstat(fl.fileno())
+            if not stat.S_ISREG(info.st_mode) or info.st_uid!=os.getuid() or info.st_nlink!=1:
+                raise Stop('UNSAFE_FACTORY_LOCK')
             fcntl.flock(fl,fcntl.LOCK_EX|fcntl.LOCK_NB)
+            os.fchmod(fl.fileno(),0o600)
             path=jobfile(root,task);job=load(path)
             if job.get('status')!='needs_review' or job.get('authorized') is not True or job.get('runtime_returncode')!=2 or job.get('verify_returncode') is not None:
                 raise Stop('RECOVERY_NOT_ELIGIBLE')

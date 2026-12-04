@@ -84,7 +84,9 @@ class RuntimeIntegration(unittest.TestCase):
         self.assertEqual(q.load(self.job)['status'],'needs_review')
         self.assertEqual(q.run_due(self.queue,self.workflow),0)
         self.assertEqual(self.calls,['dev','review'])
+        (self.data/'.factory.lock').chmod(0o644)
         q.recover_review(self.queue,self.task,True)
+        self.assertEqual((self.data/'.factory.lock').stat().st_mode & 0o777,0o600)
         self.time_out=False
         self.assertEqual(q.run_due(self.queue,self.workflow),0)
         self.assertEqual(self.calls,['dev','review','review'])

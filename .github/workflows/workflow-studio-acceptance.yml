@@ -36,4 +36,8 @@ jobs:
           set -euo pipefail
           export HOME="$(mktemp -d)"
           chmod 700 "$HOME"
-          python3 -B control-center-cycle-v1/onepass.py
+          export XDG_CONFIG_HOME="$HOME/.config"
+          export XDG_CACHE_HOME="$HOME/.cache"
+          mkdir -p "$XDG_CONFIG_HOME" "$XDG_CACHE_HOME"
+          timeout 20s google-chrome --headless=new --disable-gpu --disable-dev-shm-usage --user-data-dir="$HOME/smoke-profile" --dump-dom about:blank
+          python3 -B control-center-cycle-v1/e2e_cycle.py

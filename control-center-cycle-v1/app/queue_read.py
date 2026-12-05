@@ -65,12 +65,14 @@ def _optional(parts,limit=262144,expected_hash=None):
     except (OSError,ValueError,TypeError,RecursionError,QueueUnavailable): return None
 
 
-def _date(value):
-    if not isinstance(value,str) or len(value)>48:return ''
+def _date(value: object) -> str:
+    if not isinstance(value,str) or len(value)>48:
+        return ''
     try:
         parsed=datetime.fromisoformat(value.replace('Z','+00:00'))
         return parsed.isoformat() if parsed.tzinfo is not None else ''
-    except ValueError:return ''
+    except ValueError:
+        return ''
 
 
 def _count(value):

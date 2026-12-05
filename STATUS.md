@@ -1,6 +1,6 @@
 # Night Factory — current state
 
-**Reference date: 2026-12-04, 19:46 CET.** Runtime watchdog and explicit review recovery accepted for the existing Omarchy installation and observed V4 workload. Installed runtime source: `1f2b66da977251b0b97bac31008e7f4fb303764f`. Workflow Studio integration remains accepted on the installed Cycle 1.5 baseline. Functional source reference: `7059d26476ab7043c88e7e3999ed105a5b8783bc`. No new full clean-install qualification.
+**Reference date: 2026-12-05, after installed GUI acceptance.** Runtime watchdog and explicit review recovery accepted for the existing Omarchy installation and observed V4 workload. Installed runtime source: `1f2b66da977251b0b97bac31008e7f4fb303764f`. The installed Cycle 1.5 GUI with operational-state corrections is accepted at `9bf1ad212a198841e72239c5d39622332f17b279`; previous accepted baseline `7059d26476ab7043c88e7e3999ed105a5b8783bc` remains historical. No new full clean-install qualification.
 
 ## Accepted integration
 
@@ -13,6 +13,15 @@ Read-only V4 Developer/Reviewer projection from private runtime state, durable c
 - Owner-supplied local terminal evidence, 2026-12-04: actual existing minimal workflow projection PASS, both predeployment files matched baseline, both installed updated files matched the accepted candidate. Installed GUI acceptance 12/12 PASS, no JS errors, temporary read-only server, no queue writes or model execution. Local evidence directory basename: NF_INSTALLED_ACCEPTANCE_20261204_115931. Raw local data and screenshots remain private. Backup creation and exact backup location not independently confirmed in the supplied output.
 - Existing minimal workflow: both stages completed, 3 generated and 3 acceptance tests passed, review PASS with zero findings, recorded independent verification PASS. This is a greeting-function infrastructure qualification, not an actual anchor audit. No rerun required.
 - [Prior Cycle 1.5 acceptance](evidence/control-center-cycle-150.json) and [minimal workflow summary](evidence/minimal-workflow-acceptance.json) remain historical evidence.
+
+## Operational GUI acceptance — 2026-12-05
+
+- [PR 1](https://github.com/RafaelAlbaWebify/night-factory/pull/1): CodeRabbit included review identified two valid defects (automatic focus after priority changes and historical finish attribution); both corrected in `04f273b5fb73dc2f7c01699d1ad7fcb9ad14ce1c`. No second review was available at integration; deterministic targeted evidence supports closure. React/SQL static warnings were inapplicable to this code.
+- [CI 47526141517](https://github.com/RafaelAlbaWebify/night-factory/actions/runs/47526141517): 28/28 Python and 36/36 isolated browser checks PASS, JS syntax and frozen hashes PASS, no model invocation. Merge `9bf1ad212a198841e72239c5d39622332f17b279` differs from tested candidate only in AGENTS.md; relevant evidence reused. Existing QA Gate V1 preserved.
+- Owner-supplied local terminal evidence: deployment at 15:10:26 CET, four baseline files matched and four installed replacements byte-matched merged source; syntax and GUI archived engine hash PASS. Backup created (basename gui-20261205_151025). All five existing queue entries remained accepted.
+- Installed GUI acceptance: 13/13 checks PASS, zero errors, three screenshots generated, no model calls or queue writes. Existing Playwright environment and installed server reused with temporary read-only handler, browser sandbox enabled. Local evidence directory basename NF_GUI_ACCEPTANCE_20261205_152416; acceptance.json and screenshots remain private. Screenshot existence and DOM checks verified through owner terminal output, not direct visual inspection. Acceptance script executed inline, not yet tracked as a reusable repository tool.
+- Four required corrections accepted: queued counter, active-job priority, real default Studio focus with manual selection preserved, and reverse chronological recorded timestamps without unsupported attempt attribution. Chronology is not a full event log. Active/blocked coexistence and focus transitions qualified in isolated CI, not by generating new real jobs.
+- QA efficiency: first candidate passed insufficient priority scenario; independent review caught two defects, corrected together and covered by focused checks. Avoidable assistant fragmentation and one incorrect merge-tool parameter caused extra turns; no additional local test repetitions or dependencies. No additional charges known.
 
 ## Runtime watchdog and recovery acceptance
 
@@ -31,10 +40,10 @@ Read-only V4 Developer/Reviewer projection from private runtime state, durable c
 | Model qualification / router / keyring | historical 0.3.3 / 0.3.5 / 0.3.8 |
 | Workflow runtime | 1.0 + accepted watchdog/recovery source 1f2b66da |
 | Queue acceptance / notifications | 1.1.1 / 1.2 |
-| Control Center | Cycle 1.5 + accepted Workflow Studio integration |
+| Control Center | Cycle 1.5 + operational corrections, installed 9bf1ad2 |
 
-Installed root and launchers documented in README.md. Only app.js and queue_read.py changed in the installed application. Predecessor LIVE 1.3 remains local. Runtime/queue installers and complete service/timer definitions are not yet versioned (timeout drop-in is versioned); no full clean-install qualification or license decision. Preserve all authorization and isolation boundaries.
+Installed root and launchers documented in README.md. Latest GUI deployment changed only app.js, index.html, styles.css and queue_read.py. Predecessor LIVE 1.3 remains local. Runtime/queue installers and complete service/timer definitions are not yet versioned (timeout drop-in is versioned); no full clean-install qualification or license decision. Preserve all authorization and isolation boundaries.
 
 ## Next objective
 
-Use the accepted runtime in real operation and maintenance. Before any optional expansion, correct the previously observed essential GUI state representation defects (queued count, active-job priority, real-job default and activity timeline where required), reusing the accepted renderer and read-only projection. Skills remain deferred until the agreed functional scope is complete. Future CI uses free standard runners, isolated fixtures, read-only permissions and bounded execution. Do not repeat valid acceptance without a relevant change. No raw private operational data in Git.
+Use the accepted runtime and GUI in real authorized operation and maintenance. The four required GUI corrections are delivered; do not reopen acceptance or repeat valid checks without a relevant change. Prioritize actual utility, observe real workload limitations, and address only evidenced defects. Skills and optional expansion remain deferred unless the owner explicitly prioritizes them. Future CI uses free standard runners, isolated fixtures, read-only permissions and bounded execution. No raw private operational data in Git.

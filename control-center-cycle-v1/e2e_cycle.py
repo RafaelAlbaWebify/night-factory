@@ -42,7 +42,26 @@ try{
  checks.job_visible=!!job;
  checks.queued_status=!!job?.textContent.includes('En cola');
  checks.zero_attempts=!!job?.textContent.includes('0 intento');
+ checks.queued_counter=document.getElementById('statQueued').textContent==='01';
+ checks.default_real_studio=document.getElementById('flowContext').textContent.includes('COLA REAL')&&document.getElementById('flowContext').textContent.includes('nf-gui-e2e-synthetic');
+ document.querySelector('[data-view="activity"]').click();
+ checks.recorded_timeline=document.getElementById('activityList').textContent.includes('Disponible desde (programación)');
+ document.querySelector('[data-view="jobs"]').click();
+ job=[...document.querySelectorAll('.list-job')].find(x=>x.querySelector('.job-name')?.textContent==='nf-gui-e2e-synthetic');
  checks.no_execution_notice=document.getElementById('queueSubmitMessage')?.textContent.includes('temporizador');
+ async function priority(mode){
+  const r=await fetch('api/test/priority/'+mode,{cache:'no-store'});if(!r.ok)throw Error('FIXTURE_PRIORITY_FAILED');
+  for(let i=0;i<100&&queueBusy;i++)await sleep(20);
+  await refreshQueue();await sleep(100);
+ }
+ await priority('running');
+ checks.auto_focus_switch=document.getElementById('flowContext').textContent.includes('a-other');
+ checks.active_over_blocked=document.querySelector('.main-panel .panel-heading h2').textContent==='a-other';
+ checks.blocked_and_queued=document.getElementById('statBlocked').textContent==='01'&&document.getElementById('statQueued').textContent==='01';
+ checks.recorded_finish_not_latest=document.getElementById('activityList').textContent.includes('Fin registrado (puede corresponder a un intento anterior)');
+ await priority('remove');
+ checks.auto_focus_returns=document.getElementById('flowContext').textContent.includes('nf-gui-e2e-synthetic');
+ job=[...document.querySelectorAll('.list-job')].find(x=>x.querySelector('.job-name')?.textContent==='nf-gui-e2e-synthetic');
  job.click();
  const flow=[...job.nextElementSibling.querySelectorAll('button')].find(x=>x.textContent.includes('Visualizar etapas'));
  checks.real_flow_button=!!flow;if(!flow)throw Error('REAL_FLOW_BUTTON_MISSING');flow.click();await sleep(100);
@@ -52,11 +71,12 @@ try{
  checks.real_context=document.getElementById('flowContext').textContent.includes('COLA REAL');
  checks.real_not_simulated=document.getElementById('simulateFlow').disabled;
  checks.queued_stages=nodes().length===2&&nodes().every(x=>x.classList.contains('node-pending'));
+ await priority('running');checks.explicit_focus_preserved=document.getElementById('flowContext').textContent.includes('nf-gui-e2e-synthetic');await priority('remove');
  async function advance(refresh=true){
   const r=await fetch('api/test/advance',{cache:'no-store'});if(!r.ok)throw Error('FIXTURE_ADVANCE_FAILED');
   if(refresh){for(let i=0;i<100&&queueBusy;i++)await sleep(20);await refreshQueue();await sleep(100)}
  }
- await advance();checks.claim_observed=nodes()[0]?.textContent.includes('Inicio registrado');
+ await advance();checks.active_priority=document.querySelector('.main-panel .panel-heading h2').textContent==='nf-gui-e2e-synthetic';checks.claim_observed=nodes()[0]?.textContent.includes('Inicio registrado');
  nodes()[1].click();checks.reviewer_selected=nodes()[1].classList.contains('selected');
  await advance(false);
  // The aggregate remains running. Wait for the application's own 10s poll.
@@ -135,6 +155,15 @@ def main():
    def do_GET(self):
     if self.path=='/'+server.TOKEN+'/api/test/advance' and self.headers.get('Host')==f'127.0.0.1:{self.server.server_port}':
      advance_fixture();return self.respond(200,b'{"ok":true}','application/json')
+    if self.path.startswith('/'+server.TOKEN+'/api/test/priority/') and self.headers.get('Host')==f'127.0.0.1:{self.server.server_port}':
+     mode=self.path.rsplit('/',1)[-1]
+     if mode=='running':
+      for tid,status in [('a-other','running'),('a-blocked','needs_review')]:
+       write(state,f'jobs/{tid}.json',{'schema':'nf-queue/1','task':tid,'status':status,'attempts_started':2,'started_utc':'2030-10-10T12:05:00+00:00','finished_utc':'2030-10-10T12:01:00+00:00'})
+     elif mode=='remove':
+      for tid in ('a-other','a-blocked'):(state/'jobs'/(tid+'.json')).unlink(missing_ok=True)
+     else:return self.respond(400,b'{}','application/json')
+     return self.respond(200,b'{"ok":true}','application/json')
     return super().do_GET()
   try:
    with patch.object(server,'candidates',return_value=[{'id':'bundle/task','label':'bundle/task'}]),patch.object(server,'submit_job',side_effect=fake_publish),patch.object(server,'read_projection',side_effect=RuntimeError('STATE_UNAVAILABLE')):

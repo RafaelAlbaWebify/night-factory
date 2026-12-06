@@ -1,4 +1,5 @@
 import json, tempfile, unittest, sys, hashlib
+from datetime import datetime, timezone, timedelta
 from pathlib import Path
 from unittest.mock import patch
 sys.path.insert(0,str(Path(__file__).parent/'app'))
@@ -26,6 +27,23 @@ class Projection(unittest.TestCase):
   self.write(self.runtime,'factory-results/sample-task/review/verdict.json',{'verdict':'pass','findings':[]})
   for i,(sid,name) in enumerate([('dev','validation.json'),('review','verdict.json')]):
    prefix=f'factory-results/sample-task/{sid}/';digest=hashlib.sha256((self.runtime/(prefix+name)).read_bytes()).hexdigest();sig=hashlib.sha256((self.signature+':'+str(i)+':'+json.dumps(self.spec['stages'][i],sort_keys=True)).encode()).hexdigest();self.write(self.runtime,prefix+'.commit.json',{'signature':sig,'hashes':{name:digest}})
+ def telemetry(self,age=0,**changes):
+  now=datetime.now(timezone.utc);start=(now-timedelta(seconds=100)).isoformat()
+  self.write(self.runtime,'.call-sample-task-dev.json',{'task':self.task,'stage':'dev','model':self.model,'started_utc':start})
+  data=dict(schema='nf-telemetry/1',task=self.task,stage='dev',started_utc=start,updated_utc=(now-timedelta(seconds=age)).isoformat(),distinct_progress_events=5,repeated_events=1,silence_warnings=0,elapsed_seconds=100,seconds_since_progress=4,idle_limit=900,warning_limit=120,hard_limit=14400,finished=False,stop_reason=None,private='SECRET_FIXTURE')
+  data.update(changes)
+  return self.write(self.runtime,'.telemetry-sample-task-dev.json',data)
+ def test_telemetry_recent_stale_finished(self):
+  self.telemetry();self.assertEqual(self.read()['stages'][0]['telemetry']['status'],'recent')
+  self.assertNotIn('SECRET_FIXTURE',json.dumps(self.read()))
+  self.telemetry(30);self.assertEqual(self.read()['stages'][0]['telemetry']['status'],'stale')
+  self.telemetry(finished=True);self.assertEqual(self.read()['stages'][0]['telemetry']['status'],'finished')
+ def test_telemetry_claim_and_shape(self):
+  for change in (dict(started_utc='2025-01-01T00:00:00+00:00'),dict(distinct_progress_events=True),dict(seconds_since_progress=101),dict(stop_reason='PRIVATE'),dict(stage='review')):
+   self.telemetry(**change);self.assertIsNone(self.read()['stages'][0]['telemetry'])
+ def test_telemetry_unsafe_and_inactive(self):
+  p=self.telemetry();p.unlink();p.symlink_to('/etc/passwd');self.assertIsNone(self.read()['stages'][0]['telemetry'])
+  p.unlink();self.telemetry();self.job['status']='queued';self.write(self.queue,'jobs/sample-task.json',self.job);self.assertIsNone(self.read()['stages'][0]['telemetry'])
  def test_queued(self):
   self.job.update(status='queued',attempts_started=0);self.write(self.queue,'jobs/sample-task.json',self.job)
   self.assertEqual([x['status'] for x in self.read()['stages']],['pending','pending'])

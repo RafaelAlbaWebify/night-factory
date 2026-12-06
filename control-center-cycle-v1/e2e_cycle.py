@@ -76,7 +76,9 @@ try{
   const r=await fetch('api/test/advance',{cache:'no-store'});if(!r.ok)throw Error('FIXTURE_ADVANCE_FAILED');
   if(refresh){for(let i=0;i<100&&queueBusy;i++)await sleep(20);await refreshQueue();await sleep(100)}
  }
- await advance();checks.active_priority=document.querySelector('.main-panel .panel-heading h2').textContent==='nf-gui-e2e-synthetic';checks.claim_observed=nodes()[0]?.textContent.includes('Inicio registrado');
+ await advance();checks.active_priority=document.querySelector('.main-panel .panel-heading h2').textContent==='nf-gui-e2e-synthetic';checks.claim_observed=nodes()[0]?.textContent.includes('Actividad observada');
+ checks.real_nav_label=document.querySelector('[data-view="workflows"] .nav-pill').textContent==='REAL';
+ checks.live_telemetry=inspector().includes('Eventos distintos')&&inspector().includes('5')&&nodes()[0]?.textContent.includes('Actividad observada');
  nodes()[1].click();checks.reviewer_selected=nodes()[1].classList.contains('selected');
  await advance(false);
  // The aggregate remains running. Wait for the application's own 10s poll.
@@ -128,7 +130,10 @@ def main():
    path=state/'jobs'/(task+'.json');job=json.loads(path.read_text());job.update(status='running',attempts_started=1)
    stages={}
    for sid in (['dev'] if phase==1 else ['dev','review']):
-    write(runtime,f'.call-{task}-{sid}.json',{'task':task,'stage':sid,'model':model})
+    started=(dt.datetime.now(dt.timezone.utc)-dt.timedelta(seconds=200)).isoformat()
+    write(runtime,f'.call-{task}-{sid}.json',{'task':task,'stage':sid,'model':model,'started_utc':started})
+    if phase==1:
+     write(runtime,f'.telemetry-{task}-{sid}.json',dict(schema='nf-telemetry/1',task=task,stage=sid,started_utc=started,updated_utc=dt.datetime.now(dt.timezone.utc).isoformat(),distinct_progress_events=5,repeated_events=1,silence_warnings=0,elapsed_seconds=200,seconds_since_progress=4,idle_limit=900,warning_limit=120,hard_limit=14400,finished=False,stop_reason=None))
    if phase>=2:
     stages['dev']={'status':'completed','model':model,'attempts':[{'model':model,'status':'success','seconds':27.09}]}
     write_stage('dev','validation.json',{'status':'passed','generated':{'status':'passed','test_count':3},'acceptance':{'status':'passed','test_count':3}})

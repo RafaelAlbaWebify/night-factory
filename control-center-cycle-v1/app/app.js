@@ -21,10 +21,28 @@ const create=(tag,cls='',text='')=>{const el=document.createElement(tag);if(cls)
 let snapshotTime='';
 let jobs=structuredClone(DEMO_JOBS),source='demo',selected=1,focusedJob=null,explicitFocus=false,fixtureFlow=null,zoom=1,playing=false,animAllowed=!matchMedia('(prefers-reduced-motion: reduce)').matches,toastTimer;
 function toast(msg){const el=$('#toast');el.textContent=msg;el.classList.add('show');clearTimeout(toastTimer);toastTimer=setTimeout(()=>el.classList.remove('show'),3500)}
-function activeNodes(){if(fixtureFlow)return fixtureFlow; if(!focusedJob)return source==='queue'?[]:NODES;const stageNames={'01-plan':'Planificación','02-build':'Construcción','03-test':'Validación','03-review':'Revisión','04-review':'Revisión'};return focusedJob.stages.map((s,i)=>({id:s.id,name:({developer:'Developer',reviewer:'Reviewer'})[s.role]||stageNames[s.id]||s.id,subtitle:labels[s.status]||labels.unknown,icon:icon(s.status),description:source==='queue'?'Metadatos observados del runtime. Un inicio registrado no acredita un proceso activo.':'Estado observado en una captura de Night Factory.',inputs:'No disponibles en la proyección',outputs:'No disponibles en la proyección',status:s.status,attempt_count:s.attempt_count,observed:true,real:source==='queue',metadata:s}))}
+let queueFresh=true;
+function liveLabel(stage){
+ const t=stage.telemetry;
+ if(!t)return labels[stage.status]||labels.unknown;
+ if(!queueFresh||t.status==='stale')return 'Telemetría obsoleta';
+ if(t.status==='finished')return 'Llamada finalizada · validación pendiente';
+ if(t.seconds_since_progress>=t.warning_limit)return 'Silencio observado';
+ return t.distinct_progress_events>0?'Actividad observada':'Esperando eventos';
+}
+function telemetryDetails(inner,m){
+ const t=m.telemetry;
+ if(!t)return;
+ inner.append(create('div','inspect-label','WATCHDOG · OBSERVACIÓN'));
+ const values=[['Estado de telemetría',liveLabel(m)],['Tiempo de llamada',t.elapsed_seconds+' s'],['Sin progreso observado',t.seconds_since_progress+' / '+t.idle_limit+' s'],['Eventos distintos',t.distinct_progress_events],['Eventos repetidos',t.repeated_events],['Avisos de silencio',t.silence_warnings],['Límite de emergencia',t.hard_limit+' s'],['Última muestra',new Date(t.updated_utc).toLocaleTimeString()],['Motivo de parada',({'OBSERVABLE_IDLE_LIMIT':'Inactividad observable','EMERGENCY_WALL_LIMIT':'Límite de emergencia','OUTPUT_LIMIT':'Límite de salida'})[t.stop_reason]||'No registrado']];
+ for(const [k,v] of values){const row=create('div','inspect-row');row.append(create('span','',k),create('strong','',v));inner.append(row)}
+}
+function activeNodes(){if(fixtureFlow)return fixtureFlow; if(!focusedJob)return source==='queue'?[]:NODES;const stageNames={'01-plan':'Planificación','02-build':'Construcción','03-test':'Validación','03-review':'Revisión','04-review':'Revisión'};return focusedJob.stages.map((s,i)=>({id:s.id,name:({developer:'Developer',reviewer:'Reviewer'})[s.role]||stageNames[s.id]||s.id,subtitle:source==='queue'?liveLabel(s):labels[s.status]||labels.unknown,icon:icon(s.status),description:source==='queue'?'Metadatos observados del runtime. Un inicio registrado no acredita un proceso activo.':'Estado observado en una captura de Night Factory.',inputs:'No disponibles en la proyección',outputs:'No disponibles en la proyección',status:s.status,attempt_count:s.attempt_count,observed:true,real:source==='queue',metadata:s}))}
 function openJobFlow(id){const job=jobs.find(j=>j.id===id);if(!job||!job.stages.length)return;playing=false;fixtureFlow=null;focusedJob=job;explicitFocus=true;selected=0;zoom=1;syncFlowContext();navigate('workflows');layoutNodes()}
 function syncFlowContext(){
  const tag=$('#flowContext'), warning=$('#flowWarning'),btn=$('#simulateFlow');
+ const pill=$('[data-view="workflows"] .nav-pill');pill.textContent=source==='queue'?'REAL':source==='demo'?'DEMO':'DATOS';
+ $('#demoFlow').textContent=source==='queue'?'◇ Trabajo prioritario':'◇ Ver demo';
  if(fixtureFlow){tag.textContent='ENGINE LAB / SIMULACIÓN AISLADA';warning.textContent='Resultados de un ejecutor original con adaptador sintético. No son trabajo de agentes reales ni actividad de la cola.';}
  else if(focusedJob){tag.textContent=`${source==='queue'?'COLA REAL':source==='installed'?'ESTADO INSTALADO':'CAPTURA IMPORTADA'} / ${focusedJob.id}`;warning.textContent=source==='queue'?`Cola: ${focusedJob.queue_state==='accepted'?'Aceptado':labels[focusedJob.status]||labels.unknown} · ${focusedJob.verified?'Verificación independiente registrada: PASS':'Verificación independiente no confirmada'} · Solo lectura`:'Etapas observadas en una captura, no es seguimiento en directo. No se pueden aprobar ni ejecutar trabajos.';}
  else if(source==='queue'){tag.textContent='COLA REAL / SIN TRABAJOS';warning.textContent='No hay trabajos registrados.';}
@@ -80,12 +98,12 @@ function renderMini(){
  const root=$('#overviewWorkflow');root.replaceChildren();
  const prioritized=preferredJob();
  const observed=source!=='demo'&&prioritized;
- const nodes=observed?prioritized.stages.map((st,i)=>({name:({developer:'Developer',reviewer:'Reviewer'})[st.role]||({'01-plan':'Planificación','02-build':'Construcción','03-test':'Validación','03-review':'Revisión','04-review':'Revisión'})[st.id]||st.id,subtitle:labels[st.status]||st.status,icon:icon(st.status),status:st.status})):source==='queue'?[]:NODES;
+ const nodes=observed?prioritized.stages.map((st,i)=>({name:({developer:'Developer',reviewer:'Reviewer'})[st.role]||({'01-plan':'Planificación','02-build':'Construcción','03-test':'Validación','03-review':'Revisión','04-review':'Revisión'})[st.id]||st.id,subtitle:source==='queue'?liveLabel(st):labels[st.status]||st.status,icon:icon(st.status),status:st.status})):source==='queue'?[]:NODES;
  const title=document.querySelector('.main-panel .panel-heading h2');
  const subtitle=document.querySelector('.main-panel .panel-heading p');
  const footer=document.querySelector('.main-panel .panel-bottom span');
  if(title)title.textContent=observed?prioritized.id:source==='queue'?'Sin trabajos registrados':'Pipeline de desarrollo';
- if(subtitle)subtitle.textContent=source==='queue'||observed?'Etapas observadas · no en directo':'Vista interactiva de un flujo de ejemplo';
+ if(subtitle)subtitle.textContent=source==='queue'?'Etapas observadas · actualización periódica':observed?'Etapas observadas · captura':'Vista interactiva de un flujo de ejemplo';
  if(footer)footer.textContent=source==='queue'||observed?'Estado real observado · no implica ejecución ni aprobación':'Vista ilustrativa · no representa una ejecución';
  if((observed||source==='queue')&&!nodes.length)root.append(create('p','inspect-description','Etapas no disponibles'));
  nodes.forEach((node,i)=>{
@@ -96,7 +114,7 @@ function renderMini(){
  });
 }
 function renderInspector(){const root=$('#inspectorBody');root.replaceChildren();const nodes=activeNodes();const n=nodes[Math.min(selected,nodes.length-1)];if(!n){root.append(create('p','','Etapas no disponibles'));return}const inner=create('div','inspector-inner');inner.append(create('div','inspector-hero',n.icon),create('h2','',n.name),create('p','',n.description),create('div','inspect-label','CONTRATO DE LA ETAPA'));
- [['Estado',labels[n.status]||labels.unknown],['Intentos',n.observed?String(n.attempt_count??'Desconocido'):'No aplicable'],['Entrada',n.inputs],['Salida',n.outputs],['Tipo',n.fixture?'Etapa sintética · solo lectura':n.observed?'Etapa observada · solo lectura':'Etapa ilustrativa']].forEach(([k,v])=>{const row=create('div','inspect-row');row.append(create('span','',k),create('strong','',v));inner.append(row)});if(n.real){const m=n.metadata,v=m.validation,r=m.review;for(const [k,value] of [['ID',m.id],['Modelo',m.model??'Desconocido'],['Duración',m.seconds==null?'Desconocida':m.seconds+' s'],['Pruebas',v?`${v.status} · generadas ${v.generated_status} (${v.generated_count??'?'}) · aceptación ${v.acceptance_status} (${v.acceptance_count??'?'})`:'No disponibles'],['Revisión',r?`${r.verdict.toUpperCase()} · ${r.finding_count} hallazgos`:'No disponible']]){const row=create('div','inspect-row');row.append(create('span','',k),create('strong','',value));inner.append(row)}}inner.append(create('div','inspect-label','SEGURIDAD'),create('div','inspect-description',n.fixture?'Simulación de prueba, sin acceso a las colas reales ni autorizaciones. No se ejecutó ningún agente.':n.real?'Metadatos de solo lectura; no se ejecutan agentes desde esta vista.':n.observed?'Captura estática: no acredita actividad en directo ni aprobación. No hay acciones de ejecución.':'Este nodo es únicamente una representación visual. No puede iniciar herramientas, alterar proyectos ni aprobar trabajos.'));root.append(inner);$$('.flow-node').forEach((el,i)=>el.classList.toggle('selected',i===selected))}
+ [['Estado',labels[n.status]||labels.unknown],['Intentos',n.observed?String(n.attempt_count??'Desconocido'):'No aplicable'],['Entrada',n.inputs],['Salida',n.outputs],['Tipo',n.fixture?'Etapa sintética · solo lectura':n.observed?'Etapa observada · solo lectura':'Etapa ilustrativa']].forEach(([k,v])=>{const row=create('div','inspect-row');row.append(create('span','',k),create('strong','',v));inner.append(row)});if(n.real){const m=n.metadata,v=m.validation,r=m.review;for(const [k,value] of [['ID',m.id],['Modelo',m.model??'Desconocido'],['Duración',m.seconds==null?'Desconocida':m.seconds+' s'],['Pruebas',v?`${v.status} · generadas ${v.generated_status} (${v.generated_count??'?'}) · aceptación ${v.acceptance_status} (${v.acceptance_count??'?'})`:'No disponibles'],['Revisión',r?`${r.verdict.toUpperCase()} · ${r.finding_count} hallazgos`:'No disponible']]){const row=create('div','inspect-row');row.append(create('span','',k),create('strong','',value));inner.append(row)}telemetryDetails(inner,m)}inner.append(create('div','inspect-label','SEGURIDAD'),create('div','inspect-description',n.fixture?'Simulación de prueba, sin acceso a las colas reales ni autorizaciones. No se ejecutó ningún agente.':n.real?'Metadatos de solo lectura; no se ejecutan agentes desde esta vista.':n.observed?'Captura estática: no acredita actividad en directo ni aprobación. No hay acciones de ejecución.':'Este nodo es únicamente una representación visual. No puede iniciar herramientas, alterar proyectos ni aprobar trabajos.'));root.append(inner);$$('.flow-node').forEach((el,i)=>el.classList.toggle('selected',i===selected))}
 const svgNS='http://www.w3.org/2000/svg';
 function layoutNodes(){
  const canvas=$('#studioCanvas');if(!$('#view-workflows').classList.contains('active'))return;
@@ -338,7 +356,7 @@ async function refreshQueue(){
   const r=await fetch('api/queue',{cache:'no-store'});
   if(!r.ok)throw Error('Cola no disponible');
   const data=await r.json();if(!data.ok||!Array.isArray(data.jobs))throw Error('Respuesta inválida');
-  let changed=false,notice=null;
+  let changed=!queueFresh,notice=null;queueFresh=true;
   const next=data.jobs.map(x=>{
    if(!x||!validId(x.id)||!['queued','running','accepted','needs_review'].includes(x.state))throw Error('Estado inválido');
    const mapped={queued:'queued',running:'running',accepted:'completed',needs_review:'blocked_review'}[x.state];
@@ -361,7 +379,7 @@ async function refreshQueue(){
   if(source==='queue'){if(focusedJob)syncFlowContext();$('#modeDescription').textContent='Trabajos reales de la cola local, actualizados automáticamente. Solo lectura; los agentes se ejecutan mediante systemd.';}
   if(notice)toast(notice);
   queueInitialized=true;
- }catch(err){if(source==='queue'){ $('#modeDescription').textContent='Cola no disponible; últimos datos conservados, no actualizados.';if(focusedJob)$('#flowWarning').textContent='Cola no disponible; última observación, no actualizada.';}else if(!queueInitialized){toast('Cola local no disponible; no se muestran datos reales');}}
+ }catch(err){queueFresh=false;if(source==='queue'){renderMini();layoutNodes(); $('#modeDescription').textContent='Cola no disponible; últimos datos conservados, no actualizados.';if(focusedJob)$('#flowWarning').textContent='Cola no disponible; última observación, no actualizada.';}else if(!queueInitialized){toast('Cola local no disponible; no se muestran datos reales');}}
  finally{queueBusy=false}
 }
 refreshQueue();setInterval(refreshQueue,10000);

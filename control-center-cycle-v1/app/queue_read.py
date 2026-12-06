@@ -1,7 +1,7 @@
 """Read-only, bounded presentation of the existing NF queue. No agent invocations."""
 from pathlib import Path
-import json, re, stat, os, hashlib
-from datetime import datetime
+import json, re, stat, os, hashlib, subprocess
+from datetime import datetime, timezone
 from contextlib import ExitStack
 
 ROOT=Path.home()/'.local/share/night-factory/autonomous-queue-v1/state'
@@ -90,6 +90,26 @@ def _seconds(value):
 def _dict(value): return value if isinstance(value,dict) else {}
 
 
+def _telemetry(task,sid,claim,job_status,stage_status):
+    if job_status!='running' or stage_status in ('completed','blocked_review','failed') or not claim:return None
+    data=_optional(('.telemetry-'+task+'-'+sid+'.json',),8192)
+    if not data or data.get('schema')!='nf-telemetry/1' or data.get('task')!=task or data.get('stage')!=sid:return None
+    started=_date(claim.get('started_utc')); updated=_date(data.get('updated_utc'))
+    if not started or not updated or _date(data.get('started_utc'))!=started:return None
+    start=datetime.fromisoformat(started); stamp=datetime.fromisoformat(updated)
+    age=(datetime.now(timezone.utc)-stamp).total_seconds()
+    if stamp<start or age<0:return None
+    counts={k:_count(data.get(k)) for k in ('distinct_progress_events','repeated_events','silence_warnings')}
+    times={k:_seconds(data.get(k)) for k in ('elapsed_seconds','seconds_since_progress','idle_limit','warning_limit','hard_limit')}
+    if any(v is None for v in (*counts.values(),*times.values())):return None
+    if not 0<times['warning_limit']<=times['idle_limit']<times['hard_limit'] or times['seconds_since_progress']>times['elapsed_seconds']:return None
+    finished=data.get('finished')
+    if type(finished) is not bool:return None
+    reason=data.get('stop_reason')
+    if reason not in (None,'OBSERVABLE_IDLE_LIMIT','EMERGENCY_WALL_LIMIT','OUTPUT_LIMIT'):return None
+    return dict(counts,**times,updated_utc=updated,age_seconds=round(age,2),
+                status='finished' if finished else 'stale' if age>20 else 'recent',stop_reason=reason)
+
 def _project(task, job, snapshot):
     if not STAGE_ID.fullmatch(task) or job.get('runtime','workflow-v1')!='workflow-v1': return []
     spec=_optional(('inbox',task,'workflow.json'))
@@ -135,8 +155,30 @@ def _project(task, job, snapshot):
             if i==0 and (not item['validation'] or any(item['validation'][k]!='passed' for k in ('status','generated_status','acceptance_status')) or any(item['validation'][k] is None for k in ('generated_count','acceptance_count'))): item['status']='unknown'
             if i==1 and (not item['review'] or item['review']['verdict']!='pass' or item['review']['finding_count']!=0): item['status']='unknown'
         if status=='blocked_review' and st.get('review_verdict') in ('pass','fail') and isinstance(st.get('review_findings'),list): item['review']={'verdict':st['review_verdict'],'finding_count':len(st['review_findings'])}
+        item['telemetry']=_telemetry(task,sid,claim if claimed else None,job['status'],item['status'])
         result.append(item)
     return result
+
+def timer_status():
+    """Bounded read-only query; no caller-controlled arguments or service writes."""
+    unknown={'state':'unknown','next_utc':None}
+    try:
+        proc=subprocess.run(['/usr/bin/systemctl','--user','--no-pager','--timestamp=us',
+            'show','night-factory-queue.timer','--property=ActiveState,NextElapseUSecRealtime'],
+            stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,text=True,timeout=2,
+            env={**os.environ,'LC_ALL':'C','TZ':'UTC'},check=False)
+        if proc.returncode or len(proc.stdout)>4096:return unknown
+        props=dict(line.split('=',1) for line in proc.stdout.splitlines() if '=' in line)
+        state=props.get('ActiveState')
+        if state not in ('active','inactive','failed','activating','deactivating'):return unknown
+        value=props.get('NextElapseUSecRealtime','')
+        stamp=None
+        if state=='active':
+            for fmt in ('%a %Y-%m-%d %H:%M:%S.%f UTC','%a %Y-%m-%d %H:%M:%S UTC'):
+                try:stamp=datetime.strptime(value,fmt).replace(tzinfo=timezone.utc).isoformat();break
+                except ValueError:pass
+        return {'state':state,'next_utc':stamp}
+    except (OSError,ValueError,subprocess.SubprocessError):return unknown
 
 def read_jobs():
     jobs=_root();result=[]
@@ -157,7 +199,7 @@ def read_jobs():
                'verified':raw['status']=='accepted' and raw.get('authorized') is True and attempts>0 and all(type(raw.get(k)) is int and raw[k]==0 for k in ('runtime_returncode','verify_returncode')),
                'has_report':(ROOT/(path.stem+'-RESULTADO.md')).is_file() and not (ROOT/(path.stem+'-RESULTADO.md')).is_symlink()})
         except (OSError,ValueError,TypeError,RecursionError,QueueUnavailable):continue
-    return {'ok':True,'jobs':result,'source':'autonomous-queue-v1'}
+    return {'ok':True,'jobs':result,'source':'autonomous-queue-v1','timer':timer_status()}
 
 def read_report(task):
     _root()

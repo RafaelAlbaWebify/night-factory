@@ -4,6 +4,7 @@ on:
     branches:
       - work/workflow-studio-real-stages
       - work/gui-operational-state
+      - work/runtime-watchdog
       - main
     paths:
       - 'control-center-cycle-v1/**'

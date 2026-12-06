@@ -124,6 +124,18 @@ def accepted_verdict(verdict,task):
             and (set(verdict)=={'verdict','findings'}
                  or (set(verdict)=={'task','verdict','findings'} and verdict['task']==task)))
 
+def publish_telemetry(root,task,sid,started,metrics):
+    """Private, replace-only snapshot. Never store model event contents."""
+    path=root/f'.telemetry-{task}-{sid}.json'
+    fd,name=tempfile.mkstemp(prefix='.telemetry-',dir=root)
+    try:
+        with os.fdopen(fd,'w',encoding='utf-8') as fp:
+            json.dump(dict(metrics,schema='nf-telemetry/1',task=task,stage=sid,
+                           started_utc=started,updated_utc=datetime.now(timezone.utc).isoformat()),fp)
+        os.replace(name,path)
+    finally:
+        if os.path.exists(name):os.unlink(name)
+
 class RestrictedAgent:
     def __init__(self,root,task,binary,report):
         self.root=root;self.task=task;self.binary=binary;self.report=report
@@ -136,9 +148,10 @@ class RestrictedAgent:
         if claim.is_symlink() or claim.exists():
             return 'other',0,'CALL_ALREADY_STARTED_NO_AUTO_RETRY'
         # Only one network attempt per stage, durable claim before connecting.
+        started_utc=datetime.now(timezone.utc).isoformat()
         with claim.open('x',encoding='utf-8') as fp:
             os.fchmod(fp.fileno(),0o600)
-            fp.write(json.dumps({'task':task,'stage':sid,'model':MODEL,'started_utc':datetime.now(timezone.utc).isoformat()})+'\n')
+            fp.write(json.dumps({'task':task,'stage':sid,'model':MODEL,'started_utc':started_utc})+'\n')
             fp.flush();os.fsync(fp.fileno())
         row={'stage':sid,'model':MODEL,'started':True}
         self.report['calls'].append(row)
@@ -150,7 +163,8 @@ class RestrictedAgent:
             with v.egress_gateway() as gateway:
                 cmd=v.agent_command(self.binary,work,MODEL,limited,gateway_dir=gateway)
                 idx=cmd.index('run');cmd[idx+1:idx+1]=['--format','json']
-                rc,seconds,raw,size,watch=tools.supervised_run(cmd,hard_seconds=MAX_MODEL_SECONDS)
+                rc,seconds,raw,size,watch=tools.supervised_run(cmd,hard_seconds=MAX_MODEL_SECONDS,
+                    telemetry_command=[sys.executable,'-B',str(Path(__file__).with_name('telemetry_writer.py')),str(self.root),task,sid,started_utc])
             row['watchdog']=watch
             ev=tools.summarize_events(raw)
             row.update({'exit_code':rc,'seconds':seconds,'tool_calls':ev['tool_calls'],

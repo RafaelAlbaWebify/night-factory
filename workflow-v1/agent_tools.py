@@ -80,11 +80,52 @@ def test_hello(data):
     except Exception:return False,'EXPRESSION_NOT_ACCEPTED'
     return (result==TEST_EXPECTED, 'PASS' if result==TEST_EXPECTED else 'WRONG_RESULT')
 
-def supervised_run(cmd, *, idle_seconds=900, hard_seconds=14400, warn_seconds=120, poll_seconds=0.25):
+class TelemetryPublisher:
+    """Best-effort IPC to an isolated writer; never wait on storage I/O."""
+    def __init__(self,command):
+        self.child=None
+        if command:
+            try:
+                self.child=subprocess.Popen(command,stdin=subprocess.PIPE,stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,bufsize=0,env={'PATH':'/usr/bin:/bin'})
+                os.set_blocking(self.child.stdin.fileno(),False)
+            except OSError:
+                self.close()
+    def send(self,row):
+        if self.child is None:return
+        try:
+            data=(json.dumps(row)+'\n').encode()
+            if len(data)<=512:os.write(self.child.stdin.fileno(),data)
+        except OSError:
+            pass
+    def close(self):
+        child=self.child
+        self.child=None
+        if child is None:return
+        try:child.stdin.close()
+        except OSError:pass
+        # A short bounded opportunity for the final sample; no indefinite join.
+        try:child.wait(timeout=.1)
+        except subprocess.TimeoutExpired:
+            try:child.kill()
+            except OSError:pass
+            # Reap normal SIGKILL exits, but never wait indefinitely for kernel I/O.
+            try:child.wait(timeout=.2)
+            except subprocess.TimeoutExpired:pass
+
+def supervised_run(cmd, *, idle_seconds=900, hard_seconds=14400, warn_seconds=120, poll_seconds=0.25, telemetry_command=None, telemetry_interval=5):
     """Observe bounded JSON events without exposing contents or weakening isolation.
     A silent interval is uncertainty, not proof of deadlock.
     """
     watch=ProgressWatch(time.monotonic(),idle_seconds,hard_seconds,warn_seconds)
+    last_publish = -float('inf')
+    def publish(now, reason=None, finished=False):
+        nonlocal last_publish
+        if not telemetry_command or (not finished and now-last_publish<telemetry_interval): return
+        last_publish=now
+        publisher.send(dict(watch.summary(now,reason), elapsed_seconds=round(now-watch.started,2),
+                           idle_limit=watch.idle, warning_limit=watch.warn, hard_limit=watch.hard,
+                           finished=finished))
     # Silence is observable uncertainty; the emergency ceiling remains enforced.
     def restrictions():
         os.umask(0o077)
@@ -97,6 +138,7 @@ def supervised_run(cmd, *, idle_seconds=900, hard_seconds=14400, warn_seconds=12
         with path.open('wb') as out, path.open('rb') as reader:
             p=subprocess.Popen(cmd,stdout=out,stderr=subprocess.STDOUT,start_new_session=True,
                 preexec_fn=restrictions,env={'PATH':'/usr/bin:/bin'})
+            publisher=TelemetryPublisher(telemetry_command)
             stop=None
             remainder=b''
             try:
@@ -115,11 +157,14 @@ def supervised_run(cmd, *, idle_seconds=900, hard_seconds=14400, warn_seconds=12
                         break
                     stop=watch.stop_reason(now)
                     if stop:break
+                    publish(now,stop)
                     if not data:time.sleep(poll_seconds)
             finally:
                 try:os.killpg(p.pid,signal.SIGKILL)
                 except ProcessLookupError:pass
                 p.wait()
+                publish(time.monotonic(),stop,finished=True)
+                publisher.close()
             size=path.stat().st_size
             with path.open('rb') as full:
                 raw=full.read(8*1024*1024).decode('utf-8','replace')

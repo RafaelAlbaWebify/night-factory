@@ -80,11 +80,23 @@ def test_hello(data):
     except Exception:return False,'EXPRESSION_NOT_ACCEPTED'
     return (result==TEST_EXPECTED, 'PASS' if result==TEST_EXPECTED else 'WRONG_RESULT')
 
-def supervised_run(cmd, *, idle_seconds=900, hard_seconds=14400, warn_seconds=120, poll_seconds=0.25):
+def supervised_run(cmd, *, idle_seconds=900, hard_seconds=14400, warn_seconds=120, poll_seconds=0.25, telemetry=None, telemetry_interval=5):
     """Observe bounded JSON events without exposing contents or weakening isolation.
     A silent interval is uncertainty, not proof of deadlock.
     """
     watch=ProgressWatch(time.monotonic(),idle_seconds,hard_seconds,warn_seconds)
+    last_publish = -float('inf')
+    def publish(now, reason=None, finished=False):
+        nonlocal last_publish
+        if telemetry is None or (not finished and now-last_publish<telemetry_interval): return
+        last_publish=now
+        try:
+            telemetry(dict(watch.summary(now,reason), elapsed_seconds=round(now-watch.started,2),
+                           idle_limit=watch.idle, warning_limit=watch.warn, hard_limit=watch.hard,
+                           finished=finished))
+        except Exception:
+            # Observability must never alter the execution or acceptance gate.
+            pass
     # Silence is observable uncertainty; the emergency ceiling remains enforced.
     def restrictions():
         os.umask(0o077)
@@ -114,12 +126,14 @@ def supervised_run(cmd, *, idle_seconds=900, hard_seconds=14400, warn_seconds=12
                         if remainder:watch.observe(remainder,now)
                         break
                     stop=watch.stop_reason(now)
+                    publish(now,stop)
                     if stop:break
                     if not data:time.sleep(poll_seconds)
             finally:
                 try:os.killpg(p.pid,signal.SIGKILL)
                 except ProcessLookupError:pass
                 p.wait()
+                publish(time.monotonic(),stop,finished=True)
             size=path.stat().st_size
             with path.open('rb') as full:
                 raw=full.read(8*1024*1024).decode('utf-8','replace')

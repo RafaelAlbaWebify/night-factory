@@ -1,7 +1,7 @@
 """Read-only, bounded presentation of the existing NF queue. No agent invocations."""
 from pathlib import Path
 import json, re, stat, os, hashlib
-from datetime import datetime
+from datetime import datetime, timezone
 from contextlib import ExitStack
 
 ROOT=Path.home()/'.local/share/night-factory/autonomous-queue-v1/state'
@@ -90,6 +90,26 @@ def _seconds(value):
 def _dict(value): return value if isinstance(value,dict) else {}
 
 
+def _telemetry(task,sid,claim,job_status,stage_status):
+    if job_status!='running' or stage_status in ('completed','blocked_review','failed') or not claim:return None
+    data=_optional(('.telemetry-'+task+'-'+sid+'.json',),8192)
+    if not data or data.get('schema')!='nf-telemetry/1' or data.get('task')!=task or data.get('stage')!=sid:return None
+    started=_date(claim.get('started_utc')); updated=_date(data.get('updated_utc'))
+    if not started or not updated or _date(data.get('started_utc'))!=started:return None
+    start=datetime.fromisoformat(started); stamp=datetime.fromisoformat(updated)
+    age=(datetime.now(timezone.utc)-stamp).total_seconds()
+    if stamp<start or age<0:return None
+    counts={k:_count(data.get(k)) for k in ('distinct_progress_events','repeated_events','silence_warnings')}
+    times={k:_seconds(data.get(k)) for k in ('elapsed_seconds','seconds_since_progress','idle_limit','warning_limit','hard_limit')}
+    if any(v is None for v in (*counts.values(),*times.values())):return None
+    if not 0<times['warning_limit']<=times['idle_limit']<times['hard_limit'] or times['seconds_since_progress']>times['elapsed_seconds']:return None
+    finished=data.get('finished')
+    if type(finished) is not bool:return None
+    reason=data.get('stop_reason')
+    if reason not in (None,'OBSERVABLE_IDLE_LIMIT','EMERGENCY_WALL_LIMIT','OUTPUT_LIMIT'):return None
+    return dict(counts,**times,updated_utc=updated,age_seconds=round(age,2),
+                status='finished' if finished else 'stale' if age>20 else 'recent',stop_reason=reason)
+
 def _project(task, job, snapshot):
     if not STAGE_ID.fullmatch(task) or job.get('runtime','workflow-v1')!='workflow-v1': return []
     spec=_optional(('inbox',task,'workflow.json'))
@@ -135,6 +155,7 @@ def _project(task, job, snapshot):
             if i==0 and (not item['validation'] or any(item['validation'][k]!='passed' for k in ('status','generated_status','acceptance_status')) or any(item['validation'][k] is None for k in ('generated_count','acceptance_count'))): item['status']='unknown'
             if i==1 and (not item['review'] or item['review']['verdict']!='pass' or item['review']['finding_count']!=0): item['status']='unknown'
         if status=='blocked_review' and st.get('review_verdict') in ('pass','fail') and isinstance(st.get('review_findings'),list): item['review']={'verdict':st['review_verdict'],'finding_count':len(st['review_findings'])}
+        item['telemetry']=_telemetry(task,sid,claim if claimed else None,job['status'],item['status'])
         result.append(item)
     return result
 

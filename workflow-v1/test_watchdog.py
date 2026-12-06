@@ -1,6 +1,9 @@
 import json
 import sys
 import unittest
+import tempfile
+from pathlib import Path
+from workflow_cli import publish_telemetry
 from watchdog import ProgressWatch
 from workflow_cli import accepted_verdict
 from agent_tools import supervised_run
@@ -46,6 +49,30 @@ class WatchdogTests(unittest.TestCase):
         rc,_,_,_,r=supervised_run([sys.executable,'-c','import time;time.sleep(10)'],idle_seconds=1,hard_seconds=4,warn_seconds=.5,poll_seconds=.02)
         self.assertEqual(rc,124)
         self.assertEqual(r['stop_reason'],'OBSERVABLE_IDLE_LIMIT')
+    def test_live_telemetry_and_silence(self):
+        rows=[]
+        rc,_,_,_,report=supervised_run([sys.executable,'-c','import time;time.sleep(10)'],
+            idle_seconds=1,hard_seconds=4,warn_seconds=.5,poll_seconds=.02,
+            telemetry=rows.append,telemetry_interval=.1)
+        self.assertEqual(rc,124)
+        self.assertTrue(any(not x['finished'] and x['silence_warnings']==1 for x in rows))
+        self.assertTrue(rows[-1]['finished'])
+        self.assertEqual(rows[-1]['stop_reason'],'OBSERVABLE_IDLE_LIMIT')
+        self.assertEqual(rows[-1]['distinct_progress_events'],0)
+    def test_telemetry_failure_does_not_stop_child(self):
+        def fail(row):raise OSError('fixture')
+        rc,_,_,_,report=supervised_run([sys.executable,'-c','print(123)'],
+            idle_seconds=2,hard_seconds=5,warn_seconds=1,telemetry=fail)
+        self.assertEqual(rc,0)
+    def test_private_atomic_snapshot(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp)
+            for count in (1,2):
+                publish_telemetry(root,'sample','dev','2026-01-01T00:00:00+00:00',{'distinct_progress_events':count})
+            p=root/'.telemetry-sample-dev.json'
+            self.assertEqual(p.stat().st_mode & 0o777,0o600)
+            self.assertEqual(json.loads(p.read_text())['distinct_progress_events'],2)
+            self.assertEqual(list(root.iterdir()),[p])
     def test_verdict(self):
         self.assertTrue(accepted_verdict({'verdict':'pass','findings':[]},'task-a'))
         self.assertTrue(accepted_verdict({'task':'task-a','verdict':'pass','findings':[]},'task-a'))

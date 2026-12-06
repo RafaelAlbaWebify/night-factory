@@ -79,6 +79,17 @@ try{
  await advance();checks.active_priority=document.querySelector('.main-panel .panel-heading h2').textContent==='nf-gui-e2e-synthetic';checks.claim_observed=nodes()[0]?.textContent.includes('Actividad observada');
  checks.real_nav_label=document.querySelector('[data-view="workflows"] .nav-pill').textContent==='REAL';
  checks.live_telemetry=inspector().includes('Eventos distintos')&&inspector().includes('5')&&nodes()[0]?.textContent.includes('Actividad observada');
+ async function telemetry(mode){
+  const r=await fetch('api/test/telemetry/'+mode,{cache:'no-store'});if(!r.ok)throw Error('FIXTURE_TELEMETRY_FAILED');
+  for(let i=0;i<100&&queueBusy;i++)await sleep(20);
+  await refreshQueue();await sleep(100);
+ }
+ checks.timer_visible=document.getElementById('queueTimer').textContent.includes('Próximo ciclo:');
+ await telemetry('silence');checks.silence=nodes()[0].textContent.includes('Silencio observado')&&document.getElementById('attentionList').textContent.includes('Silencio observado');
+ await telemetry('stale');checks.stale=nodes()[0].textContent.includes('Telemetría obsoleta');
+ await telemetry('disconnect');checks.disconnected=document.getElementById('flowWarning').textContent.includes('Cola no disponible')&&document.getElementById('queueTimer').textContent.includes('desconocido');
+ await telemetry('recover');checks.recovered=nodes()[0].textContent.includes('Actividad observada');
+ await telemetry('finished');checks.finished_not_accepted=nodes()[0].textContent.includes('Llamada finalizada')&&!nodes()[0].classList.contains('node-completed');
  nodes()[1].click();checks.reviewer_selected=nodes()[1].classList.contains('selected');
  await advance(false);
  // The aggregate remains running. Wait for the application's own 10s poll.
@@ -155,9 +166,19 @@ def main():
    write(state,f'jobs/{task}.json',job)
    return {'ok':True,'task':payload['task'],'status':'queued','not_before':payload['not_before']}
   server.ROOT=assets;server.ASSETS['/acceptance.js']='acceptance.js';queue_read.ROOT=state;queue_read.RUNTIME=runtime
+  disconnected=False
   class FixtureHandler(server.Handler):
    # This transition endpoint exists exclusively in the isolated test server.
    def do_GET(self):
+    nonlocal disconnected
+    if self.path.startswith('/'+server.TOKEN+'/api/test/telemetry/') and self.headers.get('Host')==f'127.0.0.1:{self.server.server_port}':
+     mode=self.path.rsplit('/',1)[-1]
+     disconnected=mode=='disconnect'
+     path=runtime/f'.telemetry-{task}-dev.json';data=json.loads(path.read_text())
+     data.update(updated_utc=(dt.datetime.now(dt.timezone.utc)-dt.timedelta(seconds=30 if mode=='stale' else 0)).isoformat(),seconds_since_progress=130 if mode=='silence' else 4,silence_warnings=1 if mode=='silence' else 0,finished=mode=='finished')
+     write(runtime,path.name,data)
+     return self.respond(200,b'{"ok":true}','application/json')
+    if disconnected and self.path=='/'+server.TOKEN+'/api/queue':return self.respond(503,b'{}','application/json')
     if self.path=='/'+server.TOKEN+'/api/test/advance' and self.headers.get('Host')==f'127.0.0.1:{self.server.server_port}':
      advance_fixture();return self.respond(200,b'{"ok":true}','application/json')
     if self.path.startswith('/'+server.TOKEN+'/api/test/priority/') and self.headers.get('Host')==f'127.0.0.1:{self.server.server_port}':
@@ -171,7 +192,7 @@ def main():
      return self.respond(200,b'{"ok":true}','application/json')
     return super().do_GET()
   try:
-   with patch.object(server,'candidates',return_value=[{'id':'bundle/task','label':'bundle/task'}]),patch.object(server,'submit_job',side_effect=fake_publish),patch.object(server,'read_projection',side_effect=RuntimeError('STATE_UNAVAILABLE')):
+   with patch.object(queue_read,'timer_status',return_value={'state':'active','next_utc':'2030-10-10T12:05:00+00:00'}),patch.object(server,'candidates',return_value=[{'id':'bundle/task','label':'bundle/task'}]),patch.object(server,'submit_job',side_effect=fake_publish),patch.object(server,'read_projection',side_effect=RuntimeError('STATE_UNAVAILABLE')):
     httpd=http.server.ThreadingHTTPServer(('127.0.0.1',0),FixtureHandler)
     thread=threading.Thread(target=httpd.serve_forever,daemon=True);thread.start()
     try:

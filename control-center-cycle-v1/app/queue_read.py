@@ -1,6 +1,6 @@
 """Read-only, bounded presentation of the existing NF queue. No agent invocations."""
 from pathlib import Path
-import json, re, stat, os, hashlib
+import json, re, stat, os, hashlib, subprocess
 from datetime import datetime, timezone
 from contextlib import ExitStack
 
@@ -159,6 +159,27 @@ def _project(task, job, snapshot):
         result.append(item)
     return result
 
+def timer_status():
+    """Bounded read-only query; no caller-controlled arguments or service writes."""
+    unknown={'state':'unknown','next_utc':None}
+    try:
+        proc=subprocess.run(['/usr/bin/systemctl','--user','--no-pager','--timestamp=us',
+            'show','night-factory-queue.timer','--property=ActiveState,NextElapseUSecRealtime'],
+            stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,text=True,timeout=2,
+            env={**os.environ,'LC_ALL':'C','TZ':'UTC'},check=False)
+        if proc.returncode or len(proc.stdout)>4096:return unknown
+        props=dict(line.split('=',1) for line in proc.stdout.splitlines() if '=' in line)
+        state=props.get('ActiveState')
+        if state not in ('active','inactive','failed','activating','deactivating'):return unknown
+        value=props.get('NextElapseUSecRealtime','')
+        stamp=None
+        if state=='active':
+            for fmt in ('%a %Y-%m-%d %H:%M:%S.%f UTC','%a %Y-%m-%d %H:%M:%S UTC'):
+                try:stamp=datetime.strptime(value,fmt).replace(tzinfo=timezone.utc).isoformat();break
+                except ValueError:pass
+        return {'state':state,'next_utc':stamp}
+    except (OSError,ValueError,subprocess.SubprocessError):return unknown
+
 def read_jobs():
     jobs=_root();result=[]
     snapshot=_optional(('factory-state.json',),2*1024*1024) or {}
@@ -178,7 +199,7 @@ def read_jobs():
                'verified':raw['status']=='accepted' and raw.get('authorized') is True and attempts>0 and all(type(raw.get(k)) is int and raw[k]==0 for k in ('runtime_returncode','verify_returncode')),
                'has_report':(ROOT/(path.stem+'-RESULTADO.md')).is_file() and not (ROOT/(path.stem+'-RESULTADO.md')).is_symlink()})
         except (OSError,ValueError,TypeError,RecursionError,QueueUnavailable):continue
-    return {'ok':True,'jobs':result,'source':'autonomous-queue-v1'}
+    return {'ok':True,'jobs':result,'source':'autonomous-queue-v1','timer':timer_status()}
 
 def read_report(task):
     _root()

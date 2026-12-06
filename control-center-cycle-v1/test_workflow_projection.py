@@ -4,6 +4,7 @@ from pathlib import Path
 from unittest.mock import patch
 sys.path.insert(0,str(Path(__file__).parent/'app'))
 import queue_read as q
+real_timer_status=q.timer_status
 
 class Projection(unittest.TestCase):
  def setUp(self):
@@ -12,6 +13,7 @@ class Projection(unittest.TestCase):
   self.queue=self.root/'state';self.queue.mkdir(mode=0o700);(self.queue/'jobs').mkdir(mode=0o700)
   for name,value in [('ROOT',self.queue),('RUNTIME',self.runtime)]:
    p=patch.object(q,name,value);p.start();self.addCleanup(p.stop)
+  timer=patch.object(q,'timer_status',return_value={'state':'unknown','next_utc':None});timer.start();self.addCleanup(timer.stop)
   self.task='sample-task';self.job={'schema':'nf-queue/1','task':self.task,'status':'running','attempts_started':1,'authorized':True,'runtime':'workflow-v1'}
   self.write(self.queue,'jobs/sample-task.json',self.job)
   self.spec={'version':4,'stages':[{'id':'dev','role':'developer','instructions':'PRIVATE'},{'id':'review','role':'reviewer'}]};self.signature='a'*64
@@ -44,6 +46,14 @@ class Projection(unittest.TestCase):
  def test_telemetry_unsafe_and_inactive(self):
   p=self.telemetry();p.unlink();p.symlink_to('/etc/passwd');self.assertIsNone(self.read()['stages'][0]['telemetry'])
   p.unlink();self.telemetry();self.job['status']='queued';self.write(self.queue,'jobs/sample-task.json',self.job);self.assertIsNone(self.read()['stages'][0]['telemetry'])
+ def test_timer_read_only(self):
+  with patch.object(q.subprocess,'run') as run:
+   run.return_value.returncode=0
+   run.return_value.stdout='ActiveState=active\nNextElapseUSecRealtime=Sun 2026-12-06 09:30:00.000000 UTC\n'
+   self.assertEqual(real_timer_status(),{'state':'active','next_utc':'2026-12-06T09:30:00+00:00'})
+   self.assertIn('show',run.call_args.args[0]);self.assertEqual(run.call_args.kwargs['timeout'],2)
+   run.side_effect=q.subprocess.TimeoutExpired('systemctl',2)
+   self.assertEqual(real_timer_status()['state'],'unknown')
  def test_queued(self):
   self.job.update(status='queued',attempts_started=0);self.write(self.queue,'jobs/sample-task.json',self.job)
   self.assertEqual([x['status'] for x in self.read()['stages']],['pending','pending'])

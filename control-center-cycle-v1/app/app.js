@@ -97,6 +97,8 @@ function renderJobs(){const root=$('#jobsList');root.replaceChildren();let q=$('
   const reportBtn=create('button','btn ghost','Ver RESULTADO.md');reportBtn.type='button';reportBtn.style.marginTop='13px';
   reportBtn.disabled=!job.has_report;reportBtn.addEventListener('click',()=>openQueueReport(job.id));detail.append(reportBtn);
  }if(job.stages.length){const openFlow=create('button','btn ghost','Visualizar etapas →');openFlow.type='button';openFlow.style.marginTop='13px';openFlow.addEventListener('click',()=>openJobFlow(job.id));detail.append(openFlow);}const toggle=()=>{detail.hidden=!detail.hidden;row.setAttribute('aria-expanded',String(!detail.hidden))};row.addEventListener('click',toggle);row.addEventListener('keydown',e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();toggle()}});root.append(row,detail)})}
+function expandedJobs(){return $('.list-job[aria-expanded="true"] .job-name').map(el=>el.textContent)}
+function restoreExpanded(ids){for(const row of $('.list-job'))if(ids.includes(row.querySelector('.job-name')?.textContent)&&row.getAttribute('aria-expanded')!=='true')row.click()}
 function expandJob(id){$('#jobSearch').value=id;$('#statusFilter').value='all';renderJobs();const row=$('.list-job');if(row)row.click()}
 function renderReviews(){const root=$('#reviewsList');root.replaceChildren();const arr=jobs.filter(j=>['blocked_review','failed','paused'].includes(j.status)||(source==='queue'&&j.stages.some(st=>st.review)));if(!arr.length){const card=create('div','panel review-card');card.append(create('h2','','Sin incidencias registradas'),create('p','','No hay bloqueos ni fallos en los metadatos actuales.'));root.append(card);return}arr.forEach(job=>{const card=create('div','panel review-card');card.append(statusPill(job.status),create('h2','',job.id),create('p','',`Etapas: ${job.stages.length}. ${job.status==='completed'?'Resultado registrado.':job.status==='blocked_review'?'Hay un bloqueo en revisión.':'Existe un fallo que requiere diagnóstico.'}`));const note=create('div','review-note',job.status==='blocked_review'?'Bloqueo observado ≠ permiso para reanudar':'No se permiten reintentos desde la GUI');card.append(note);if(source==='queue'){for(const st of job.stages){if(st.review)card.append(create('p','',st.id+' · '+st.review.verdict.toUpperCase()+' · '+st.review.finding_count+' hallazgos'))}const btn=create('button','btn ghost','Ver RESULTADO.md');btn.disabled=!job.has_report;btn.addEventListener('click',()=>openQueueReport(job.id));card.append(btn)}root.append(card)})}
 function renderActivity(){
@@ -392,19 +394,19 @@ async function refreshQueue(){
   });
   if(source!=='queue'||changed||JSON.stringify(jobs)!==JSON.stringify(next)){
    const activeView=document.querySelector('.view.active')?.id;
-   const expandedId=document.querySelector('.list-job[aria-expanded="true"] .job-name')?.textContent;
+   const expandedIds=expandedJobs();
    const previous=source==='queue'?focusedJob:null;const sid=previous?.stages[selected]?.id;
    if(source!=='queue')explicitFocus=false;
    jobs=next;source='queue';snapshotTime='';playing=false;
    focusedJob=explicitFocus&&previous?(next.find(j=>j.id===previous.id)||{id:previous.id,status:'unknown',stages:[],verified:false}):preferredJob();
    selected=focusedJob&&previous?.id===focusedJob.id?Math.max(0,focusedJob.stages.findIndex(s=>s.id===sid)):0;
    update(true);layoutNodes();
-   if(activeView==='view-jobs'&&expandedId)expandJob(expandedId);
+   restoreExpanded(expandedIds);
   }
   if(source==='queue'){renderTimer();if(focusedJob)syncFlowContext();$('#modeDescription').textContent='Trabajos reales de la cola local, actualizados automáticamente. Solo lectura; los agentes se ejecutan mediante systemd.';}
   if(notice)toast(notice);
   queueInitialized=true;
- }catch(err){queueFresh=false;if(source==='queue'){renderMini();renderAttention();renderTimer();layoutNodes(); $('#modeDescription').textContent='Cola no disponible; últimos datos conservados, no actualizados.';if(focusedJob)$('#flowWarning').textContent='Cola no disponible; última observación, no actualizada.';}else if(!queueInitialized){toast('Cola local no disponible; no se muestran datos reales');}}
+ }catch(err){queueFresh=false;if(source==='queue'){const expandedIds=expandedJobs();renderJobs();restoreExpanded(expandedIds);renderMini();renderAttention();renderTimer();layoutNodes(); $('#modeDescription').textContent='Cola no disponible; últimos datos conservados, no actualizados.';if(focusedJob)$('#flowWarning').textContent='Cola no disponible; última observación, no actualizada.';}else if(!queueInitialized){toast('Cola local no disponible; no se muestran datos reales');}}
  finally{queueBusy=false}
 }
 refreshQueue();setInterval(refreshQueue,10000);

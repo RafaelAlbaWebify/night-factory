@@ -164,7 +164,7 @@ class RestrictedAgent:
                 cmd=v.agent_command(self.binary,work,MODEL,limited,gateway_dir=gateway)
                 idx=cmd.index('run');cmd[idx+1:idx+1]=['--format','json']
                 rc,seconds,raw,size,watch=tools.supervised_run(cmd,hard_seconds=MAX_MODEL_SECONDS,
-                    telemetry=lambda metrics:publish_telemetry(self.root,task,sid,started_utc,metrics))
+                    telemetry_command=[sys.executable,'-B',str(Path(__file__).with_name('telemetry_writer.py')),str(self.root),task,sid,started_utc])
             row['watchdog']=watch
             ev=tools.summarize_events(raw)
             row.update({'exit_code':rc,'seconds':seconds,'tool_calls':ev['tool_calls'],

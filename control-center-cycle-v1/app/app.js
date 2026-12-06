@@ -393,7 +393,6 @@ async function refreshQueue(){
    return {id:x.id,status:mapped,queue_state:x.state,not_before:x.not_before,reconciled:x.reconciled,stages:Array.isArray(x.stages)?x.stages:[],verified:x.verified===true,attempts:x.attempts,finished:x.finished,started:x.started,has_report:x.has_report};
   });
   if(source!=='queue'||changed||JSON.stringify(jobs)!==JSON.stringify(next)){
-   const activeView=document.querySelector('.view.active')?.id;
    const expandedIds=expandedJobs();
    const previous=source==='queue'?focusedJob:null;const sid=previous?.stages[selected]?.id;
    if(source!=='queue')explicitFocus=false;

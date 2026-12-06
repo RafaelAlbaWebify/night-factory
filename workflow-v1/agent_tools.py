@@ -109,7 +109,9 @@ class TelemetryPublisher:
         except subprocess.TimeoutExpired:
             try:child.kill()
             except OSError:pass
-            child.poll()
+            # Reap normal SIGKILL exits, but never wait indefinitely for kernel I/O.
+            try:child.wait(timeout=.2)
+            except subprocess.TimeoutExpired:pass
 
 def supervised_run(cmd, *, idle_seconds=900, hard_seconds=14400, warn_seconds=120, poll_seconds=0.25, telemetry_command=None, telemetry_interval=5):
     """Observe bounded JSON events without exposing contents or weakening isolation.

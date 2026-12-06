@@ -3,6 +3,7 @@ import sys
 import unittest
 import tempfile
 import time
+import warnings
 from pathlib import Path
 from workflow_cli import publish_telemetry
 from watchdog import ProgressWatch
@@ -73,9 +74,12 @@ class WatchdogTests(unittest.TestCase):
             ready=Path(tmp)/'ready'
             command=[sys.executable,'-c','import sys,time,pathlib; sys.stdin.readline(); pathlib.Path(sys.argv[1]).touch(); time.sleep(10)',str(ready)]
             start=time.monotonic()
-            rc,_,_,_,report=supervised_run([sys.executable,'-c','import time;time.sleep(10)'],
-                idle_seconds=1,hard_seconds=4,warn_seconds=.5,poll_seconds=.005,
-                telemetry_command=command,telemetry_interval=.005)
+            with warnings.catch_warnings(record=True) as caught:
+                warnings.simplefilter('always',ResourceWarning)
+                rc,_,_,_,report=supervised_run([sys.executable,'-c','import time;time.sleep(10)'],
+                    idle_seconds=1,hard_seconds=4,warn_seconds=.5,poll_seconds=.005,
+                    telemetry_command=command,telemetry_interval=.005)
+            self.assertFalse(any(issubclass(w.category,ResourceWarning) for w in caught))
             self.assertTrue(ready.exists())
             self.assertEqual(rc,124)
             self.assertEqual(report['stop_reason'],'OBSERVABLE_IDLE_LIMIT')
